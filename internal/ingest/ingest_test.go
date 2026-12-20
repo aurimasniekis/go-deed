@@ -181,6 +181,72 @@ func TestDryRunChangesNothing(t *testing.T) {
 	}
 }
 
+func changeLogRows(t *testing.T, env *testenv.Env) int {
+	t.Helper()
+	var n int
+	if err := env.Store.R().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM change_log`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func observedServers(n int, msgs int) ingest.Batch {
+	b := servers(n, "a")
+	for i := range b.Entities {
+		b.Entities[i].Observed = map[string]any{"messages_retained": msgs, "last_type": fmt.Sprintf("t%d", msgs)}
+	}
+	return b
+}
+
+// Repeated snapshots whose only change is observed runtime status do not grow the change log (ADR-014), and a
+// dry run still previews the observed changes without touching the stored rows.
+func TestObservedOnlySnapshotsDoNotGrowChangeLog(t *testing.T) {
+	env, svc, src := setup(t)
+	ctx := context.Background()
+	if _, err := svc.RunSnapshot(ctx, src, observedServers(5, 0), true, ingest.CommitOptions{}, audit.System); err != nil {
+		t.Fatal(err)
+	}
+	src = refresh(t, env, src)
+	if _, err := svc.RunSnapshot(ctx, src, observedServers(5, 1), true, ingest.CommitOptions{}, audit.System); err != nil {
+		t.Fatal(err)
+	}
+	steady := changeLogRows(t, env)
+	for i := 2; i < 12; i++ {
+		src = refresh(t, env, src)
+		if _, err := svc.RunSnapshot(ctx, src, observedServers(5, i), true, ingest.CommitOptions{}, audit.System); err != nil {
+			t.Fatal(err)
+		}
+		if got := changeLogRows(t, env); got != steady {
+			t.Fatalf("snapshot %d: change_log has %d rows; want %d", i, got, steady)
+		}
+	}
+	latest, err := env.Catalog.LatestSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	src = refresh(t, env, src)
+	res, err := svc.RunSnapshot(ctx, src, observedServers(5, 99), true, ingest.CommitOptions{DryRun: true}, audit.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Changes) != 5 {
+		t.Fatalf("dry-run preview %+v; want 5 observed changes", res.Changes)
+	}
+	for _, c := range res.Changes {
+		if c.Type != "entity" || c.Action != "observed" || c.Label == "" {
+			t.Fatalf("dry-run change %+v", c)
+		}
+	}
+	after, err := env.Catalog.LatestSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := changeLogRows(t, env); got != steady || after != latest {
+		t.Fatalf("dry run left %d rows (want %d), latest seq %d (want %d)", got, steady, after, latest)
+	}
+}
+
 func TestIncrementalItemsAndAtomic(t *testing.T) {
 	env, svc, src := setup(t)
 	ctx := context.Background()
