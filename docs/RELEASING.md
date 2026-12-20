@@ -32,6 +32,11 @@ images without pushing; attestation, the draft release and image publication are
 publishing jobs were skipped.
 
 ## Release record
+- **v0.7.3** (2026-12-20, `ab24107`, annotated tag, not GPG-signed): release run 50657542101 succeeded. Checked before
+  publishing: SHA256SUMS matched every asset; the linux/amd64 binary reports v0.7.3 at `ab24107` built with go1.27.5;
+  the Trivy gate passed on amd64, arm64 and the pushed digest (output not read). Provenance attestations were created
+  (the API lists one for the linux/amd64 archive), but `gh attestation verify` was not run because the attestation
+  and registry hosts were not reachable from the release machine. Published on the maintainer's decision.
 - **v0.7.2** (2026-10-29, `deaf76a`, annotated tag, not GPG-signed: no signing key where it was cut): release run
   40835992343 succeeded. Checked before publishing: checksums of every asset, provenance of the linux/amd64 archive
   and of the image (same digest on GHCR and Docker Hub), the image and archive binaries reporting v0.7.2 at `deaf76a`
