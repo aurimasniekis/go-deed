@@ -30,16 +30,21 @@ work unchanged. Only the history of status churn goes away: an entity keeps at m
 latest observed change), so these rows are bounded by the number of entities, not by time. Changes to the effective
 document (`created`, `updated`, `tombstoned`, `revived`) are never coalesced.
 
-- The coalescing delete runs in the same write transaction, through `ix_change_object`, and removes at most 100
+- The coalescing delete runs in the same write transaction, through `ix_change_object`, and removes at most 10
   rows per change. In steady state there is one earlier row. After an upgrade, an entity's existing backlog drains
-  100 rows per observed change.
+  10 rows per observed change. The batch is small on purpose: measured on a large ingest commit, draining a
+  100-row backlog per entity added about 2.9 s to a 4,000-item commit, because every changed entity pays for its
+  deletes inside the one write transaction. A backlog of thousands of rows per entity therefore drains slowly, and
+  `retention.change_log` clears it anyway; the one-off cleanup below is the fast path.
 - An observed row's `summary.changed` lists the pointers of that change only, not of the rows it replaced.
 - **Sequence gaps.** Sequence numbers stay strictly increasing but are no longer dense. A live client never misses
-  anything: a replaced row's state is carried by its newer replacement, which the client receives next. SSE resume
+  *state*: a replaced row's state is carried by its newer replacement, and clients refetch what they display. A
+  client that lags behind may not see the `summary.changed` pointers of rows that were replaced before it read them. SSE resume
   used to require the row right after `Last-Event-ID` to exist, so that it could detect retention pruning. It now
   checks that the oldest stored row is not newer than `Last-Event-ID + 1`. Pruning removes the oldest rows, so
   this still detects it, while a coalesced gap no longer forces a resync. The 24 h and 10,000-sequence replay
-  window is unchanged.
+  window is unchanged. Rarely this gives a false resync: if the row at `Last-Event-ID + 1` was the oldest stored row
+  and got coalesced, the oldest row is now newer than `last+1`. That errs on the safe side: the client refetches.
 
 ## Consequences
 

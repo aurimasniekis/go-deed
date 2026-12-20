@@ -59,7 +59,7 @@ func TestPruneChangeLogInBatches(t *testing.T) {
 func TestObservedCoalesceUsesIndex(t *testing.T) {
 	ctx := context.Background()
 	s := storetest.Open(t)
-	rows, err := s.R().QueryContext(ctx, "EXPLAIN QUERY PLAN DELETE FROM change_log WHERE seq IN ("+observedCoalesceSelect+")", "e", 100)
+	rows, err := s.R().QueryContext(ctx, "EXPLAIN QUERY PLAN DELETE FROM change_log WHERE seq IN ("+observedCoalesceSelect+")", "e", observedCoalesceBatch)
 	if err != nil {
 		t.Fatal(err)
 	}

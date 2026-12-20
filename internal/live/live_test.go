@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -40,9 +41,16 @@ func readEvents(t *testing.T, r *bufio.Reader, n int) []string {
 
 // Observed-only changes replace the entity's earlier observed change-log row (ADR-014): subscribers still receive
 // every one live, and a resume across the resulting sequence gap replays instead of forcing a resync.
-func TestStreamObservedChangesAndResumeAcrossGap(t *testing.T) {
-	env := testenv.New(t)
+type streamFixture struct {
+	env  *testenv.Env
+	home *catalog.Project
+	open func(lastID string) (*bufio.Reader, func())
+}
+
+func newStreamFixture(t *testing.T) *streamFixture {
+	t.Helper()
 	ctx := context.Background()
+	env := testenv.New(t)
 	auth := authn.New(env.Store, env.Keyring, env.Audit, authn.Options{Clock: env.Clock, LocalEnabled: true,
 		Params: &authn.Params{Version: authn.CurrentParams.Version, Memory: 1024, Time: 1, Threads: 1, KeyLen: 32, SaltLen: 16}})
 	home := env.Project(t, "home")
@@ -54,7 +62,7 @@ func TestStreamObservedChangesAndResumeAcrossGap(t *testing.T) {
 	mux := http.NewServeMux()
 	hub.Register(mux, &httpapi.Deps{Authn: auth, Catalog: env.Catalog})
 	srv := httptest.NewServer(mux)
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 	p := &authn.Principal{UserID: "", AuthAt: env.Clock.Now(), ProjectRoles: map[string]string{home.ID: "viewer"}}
 	u, err := auth.CreateUser(ctx, env.Audit.SystemActor(), authn.CreateUserInput{Email: "v@example.com", DisplayName: "V"})
 	if err != nil {
@@ -64,7 +72,7 @@ func TestStreamObservedChangesAndResumeAcrossGap(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.UserID = u.ID
-	_, tok, err := auth.CreateAPIToken(ctx, p, authn.CreateAPITokenInput{Name: "t", ExpiresIn: time.Hour})
+	_, tok, err := auth.CreateAPIToken(ctx, p, authn.CreateAPITokenInput{Name: "t", ExpiresIn: 72 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,8 +92,15 @@ func TestStreamObservedChangesAndResumeAcrossGap(t *testing.T) {
 		}
 		return bufio.NewReader(resp.Body), func() { _ = resp.Body.Close() }
 	}
-	idOf := func(ev string) string { return strings.TrimPrefix(strings.Split(ev, "\n")[0], "id: ") }
 
+	return &streamFixture{env: env, home: home, open: open}
+}
+
+func idOf(ev string) string { return strings.TrimPrefix(strings.Split(ev, "\n")[0], "id: ") }
+
+func TestStreamObservedChangesAndResumeAcrossGap(t *testing.T) {
+	f := newStreamFixture(t)
+	env, home, open := f.env, f.home, f.open
 	br, done := open("")
 	defer done()
 	if ev := readEvents(t, br, 1); !strings.Contains(ev[0], "event: hello") {
@@ -129,6 +144,63 @@ func TestStreamObservedChangesAndResumeAcrossGap(t *testing.T) {
 	}
 }
 
+// Retention pruning still forces a resync: once the rows after a client's Last-Event-ID are gone, or the next stored
+// row is older than the replay window, a reconnect must not replay silently (ADR-014).
+func TestStreamResyncAfterPrune(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(f *streamFixture, src *catalog.Source, item catalog.EntityItem, cutoff *time.Time)
+	}{
+		{"oldest row newer than last+1", func(f *streamFixture, src *catalog.Source, item catalog.EntityItem, cutoff *time.Time) {
+			f.env.Clock.Advance(time.Hour)
+			*cutoff = f.env.Clock.Now()
+			f.env.Clock.Advance(time.Minute)
+			item.Spec = map[string]any{"hostname": "web-2.example.com"}
+			if _, err := f.env.Apply(t, src, item, catalog.ApplyOpts{}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"next row older than replay age", func(f *streamFixture, src *catalog.Source, item catalog.EntityItem, cutoff *time.Time) {
+			*cutoff = time.Time{} // nothing pruned; the next stored row is simply too old
+			f.env.Clock.Advance(live.ReplayAge + time.Hour)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newStreamFixture(t)
+			ctx := context.Background()
+			src := f.env.Source(t, f.home.ID, "agent", catalog.LayerDiscovered)
+			item := catalog.EntityItem{Kind: "server", Name: "web-1", Spec: map[string]any{"hostname": "web-1.example.com"}}
+			if _, err := f.env.Apply(t, src, item, catalog.ApplyOpts{}); err != nil {
+				t.Fatal(err)
+			}
+			// The client has seen the stream up to the first change, and the next change exists after it.
+			first, err := f.env.Catalog.Changes(ctx, catalog.ChangeFilter{Limit: 1, Ascending: true})
+			if err != nil || len(first) != 1 {
+				t.Fatalf("changes: %v %v", first, err)
+			}
+			last := first[0].Seq
+			item.Spec = map[string]any{"hostname": "web-1b.example.com"}
+			if _, err := f.env.Apply(t, src, item, catalog.ApplyOpts{}); err != nil {
+				t.Fatal(err)
+			}
+			var cutoff time.Time
+			tc.setup(f, src, item, &cutoff)
+			if !cutoff.IsZero() {
+				if n, err := f.env.Catalog.PruneChangeLog(ctx, cutoff); err != nil || n == 0 {
+					t.Fatalf("prune: %d %v", n, err)
+				}
+			}
+			br, done := f.open(strconv.FormatInt(last, 10))
+			defer done()
+			ev := readEvents(t, br, 2)
+			joined := strings.Join(ev, "")
+			if !strings.Contains(joined, "event: resync") || !strings.Contains(joined, `"reason":"gap"`) {
+				t.Fatalf("want resync with reason gap; got %v", ev)
+			}
+		})
+	}
+}
+
 func TestStreamResumeAndAuthorization(t *testing.T) {
 	env := testenv.New(t)
 	ctx := context.Background()
@@ -156,7 +228,7 @@ func TestStreamResumeAndAuthorization(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &authn.Principal{UserID: u.ID, AuthAt: env.Clock.Now(), ProjectRoles: map[string]string{home.ID: "viewer"}}
-	_, tok, err := auth.CreateAPIToken(ctx, p, authn.CreateAPITokenInput{Name: "t", ExpiresIn: time.Hour})
+	_, tok, err := auth.CreateAPIToken(ctx, p, authn.CreateAPITokenInput{Name: "t", ExpiresIn: 72 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}

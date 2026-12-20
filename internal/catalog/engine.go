@@ -898,7 +898,7 @@ const observedCoalesceSelect = "SELECT seq FROM change_log WHERE object_id = ? A
 
 // observedCoalesceBatch bounds the rows one observed change removes. In steady state there is at most one earlier
 // row; the bound keeps the first change after an upgrade cheap while an old backlog drains a batch at a time.
-const observedCoalesceBatch = 100
+const observedCoalesceBatch = 10
 
 func (s *Service) emitEntityChange(ctx context.Context, tx *store.Tx, ch *EntityChange, o recomputeOpts) error {
 	if ch.Action == "observed" {
