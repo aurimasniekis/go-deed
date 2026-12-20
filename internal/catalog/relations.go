@@ -673,12 +673,35 @@ func (s *Service) Compact(ctx context.Context, cutoff time.Time) (int64, error) 
 	return total, err
 }
 
-// PruneChangeLog deletes change-log rows older than cutoff.
-func (s *Service) PruneChangeLog(ctx context.Context, cutoff time.Time) error {
-	return s.Store.W().TxNamed(ctx, "catalog.prune_changes", func(tx *store.Tx) error {
-		_, err := tx.Exec(ctx, `DELETE FROM change_log WHERE at < ?`, cutoff.UnixMicro())
-		return err
-	})
+// changeLogPruneBatch bounds one prune transaction, so the write lock is never held for a multi-GB delete.
+const changeLogPruneBatch = 5000
+
+// PruneChangeLog deletes change-log rows older than cutoff and returns how many it removed. It works in short
+// transactions of at most changeLogPruneBatch rows each (ADR-001) and stops early when ctx is cancelled.
+func (s *Service) PruneChangeLog(ctx context.Context, cutoff time.Time) (int64, error) {
+	return s.pruneChangeLog(ctx, cutoff, changeLogPruneBatch)
+}
+
+func (s *Service) pruneChangeLog(ctx context.Context, cutoff time.Time, batch int) (int64, error) {
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		var n int64
+		err := s.Store.W().TxNamed(ctx, "catalog.prune_changes", func(tx *store.Tx) error {
+			var err error
+			n, err = tx.ExecN(ctx, `DELETE FROM change_log WHERE seq IN (SELECT seq FROM change_log WHERE at < ? ORDER BY seq LIMIT ?)`, cutoff.UnixMicro(), batch)
+			return err
+		})
+		total += n
+		if err != nil {
+			return total, err
+		}
+		if n < int64(batch) {
+			return total, nil
+		}
+	}
 }
 
 // RefreshFreshness recomputes the freshness column for entities with runtime facets (freshness ages without writes).

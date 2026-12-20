@@ -1,0 +1,55 @@
+package catalog
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/aurimasniekis/go-deed/internal/store"
+	"github.com/aurimasniekis/go-deed/internal/store/storetest"
+)
+
+func TestPruneChangeLogInBatches(t *testing.T) {
+	ctx := context.Background()
+	s := storetest.Open(t)
+	svc := &Service{Store: s}
+	cutoff := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	const old, fresh, batch = 1234, 7, 100
+	seed := func(n int, at time.Time) {
+		t.Helper()
+		err := s.W().TxNamed(ctx, "test.seed_changes", func(tx *store.Tx) error {
+			_, err := tx.Exec(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < ?)
+				INSERT INTO change_log (at, project_id, object_type, object_id, action) SELECT ?, 'p', 'entity', 'e', 'created' FROM n`, n, at.UnixMicro())
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed(old, cutoff.Add(-time.Hour))
+	seed(fresh, cutoff.Add(time.Hour))
+
+	// More rows than one batch are all removed, newer rows stay.
+	n, err := svc.pruneChangeLog(ctx, cutoff, batch)
+	if err != nil || n != old {
+		t.Fatalf("pruned %d, %v; want %d", n, err, old)
+	}
+	var left int
+	if err := s.R().QueryRowContext(ctx, `SELECT COUNT(*) FROM change_log`).Scan(&left); err != nil || left != fresh {
+		t.Fatalf("left %d, %v; want %d", left, err, fresh)
+	}
+	// A row count that is an exact multiple of the batch size still terminates.
+	if n, err := svc.pruneChangeLog(ctx, cutoff.Add(24*time.Hour), fresh); err != nil || n != fresh {
+		t.Fatalf("second prune %d, %v", n, err)
+	}
+	// The public entry point works too.
+	seed(3, cutoff.Add(-time.Hour))
+	if n, err := svc.PruneChangeLog(ctx, cutoff); err != nil || n != 3 {
+		t.Fatalf("PruneChangeLog %d, %v", n, err)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := svc.PruneChangeLog(cctx, cutoff); err == nil {
+		t.Fatal("cancelled context should stop the prune")
+	}
+}

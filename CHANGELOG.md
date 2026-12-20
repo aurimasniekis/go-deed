@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
 
 ## [Unreleased]
 
+### Fixed
+- The change-log prune deletes in batches of 5000 rows, each in its own short write transaction, instead of one
+  transaction for everything older than the retention. Lowering `retention.change_log` on a large database no longer
+  holds the write lock for the whole delete. The number of rows pruned is logged.
+
 ### Security
 - Go 1.27.5 (was 1.27.3) for the standard-library findings GO-2026-6859, GO-2026-7037, GO-2026-7038, GO-2026-7039
   and GO-2026-7049.
