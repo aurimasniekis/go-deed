@@ -5,6 +5,10 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-20
+
+No schema migration and no re-merge: backup and prune fixes, and dependency updates for security fixes.
+
 ### Security
 - Go 1.27.5 (was 1.27.3) for the standard-library findings GO-2026-6859, GO-2026-7037, GO-2026-7038, GO-2026-7039
   and GO-2026-7049.
@@ -256,7 +260,8 @@ First release. It has not been externally reviewed; see [SECURITY.md](SECURITY.m
 - Go SDK (`pkg/deedclient`), `deed-agent` (Docker), synthetic demo seed.
 - Deployment assets (distroless image, compose, systemd), Grafana dashboard and alert rules, Cloudflare guide.
 
-[Unreleased]: https://github.com/aurimasniekis/go-deed/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-deed/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/aurimasniekis/go-deed/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/aurimasniekis/go-deed/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/aurimasniekis/go-deed/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/aurimasniekis/go-deed/compare/v0.6.0...v0.7.0
