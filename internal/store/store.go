@@ -138,13 +138,17 @@ func (s *Store) open(ctx context.Context, opts Options) error {
 	if err := secureFiles(s.dir); err != nil {
 		return err
 	}
+	t0 := time.Now()
 	if err := QuickCheck(ctx, s.wdb); err != nil {
 		return err
 	}
+	s.log.Info("startup phase", "event.action", "startup.phase", "phase", "store.quick_check", "event.duration_ms", time.Since(t0).Milliseconds())
 	if !opts.SkipMigrate {
+		t0 = time.Now()
 		if err := migrate(ctx, s.wdb, opts.migrations, s.dir, opts.PreMigrationSnapshots, s.clock, s.log); err != nil {
 			return err
 		}
+		s.log.Info("startup phase", "event.action", "startup.phase", "phase", "store.migrate", "event.duration_ms", time.Since(t0).Milliseconds())
 	} else if err := checkSchemaNotNewer(ctx, s.wdb, opts.migrations); err != nil {
 		return err
 	}

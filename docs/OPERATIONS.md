@@ -44,6 +44,21 @@ Migrations are embedded in the binary and run automatically on `deed serve` (and
 `deed migrate -config deed.yaml` applies pending migrations without serving and prints
 `schema version N (latest M)`.
 
+## Startup
+`deed serve` binds both listeners first, then opens the database. Opening runs `PRAGMA quick_check` over the whole
+file before migrations, key loading and catalog seeding, and that read is I/O-bound: on a cold page cache it took
+about 100 s for a 2.9 GB database (about 3 minutes live for 5.3 GB, mostly `change_log`). Until start-up completes:
+
+- the public listener answers `503` (`Retry-After: 5`) for every path;
+- the management listener answers `/healthz` `ok` (the process is live) and `503 starting: <phase>` on `/readyz` and
+  everything else (`/metrics` included).
+
+When the check passes the real handlers are swapped in on the same sockets and `/readyz` turns `ready`. If the check
+(or a migration, or the keyring) fails the process logs the error and exits non-zero, so a corrupt database is never
+served. Use `/readyz`, not `/healthz`, as the readiness probe and give liveness probes a tolerant start period.
+Each phase logs `startup phase` with `event.action: startup.phase`, `phase` and `event.duration_ms`
+(`store.quick_check`, `store.migrate`, `store.open`, `installation`, `keyring`, `catalog.seed`, `modules`).
+
 ## Background jobs
 Interval jobs run once at start and then on their interval. Failures are logged (`background job failed`,
 `event.action: job.<name>`) and counted in `deed_jobs_runs_total{job,result}`; the job runs again next interval.

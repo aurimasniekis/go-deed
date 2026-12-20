@@ -98,6 +98,8 @@ type Options struct {
 	HashParams *authn.Params
 	// SkipModules builds only the core (CLI commands that do not serve).
 	SkipModules bool
+	// OnPhase, when set, is told the name of each start-up step as it begins (the /readyz message while starting).
+	OnPhase func(string)
 }
 
 // Open opens the data directory (taking its lock), loads the keyring and builds every service.
@@ -114,12 +116,21 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Option
 	if err := CheckPendingRestore(cfg.DataDir); err != nil {
 		return nil, err
 	}
+	t0 := time.Now()
+	phase := func(p string) {
+		if opts.OnPhase != nil {
+			opts.OnPhase(p)
+		}
+	}
+	phase("opening database (integrity check, migrations)")
 	s, err := store.Open(ctx, store.Options{DataDir: cfg.DataDir, AllowNetworkFS: cfg.Storage.AllowNetworkFS,
 		PreMigrationSnapshots: cfg.Storage.PreMigrationSnapshots, Logger: log, Clock: opts.Clock, Metrics: a.Metrics})
 	if err != nil {
 		return nil, err
 	}
+	a.logPhase("store.open", t0)
 	a.Store = s
+	phase("loading keys and catalog")
 	if err := a.init(ctx, opts); err != nil {
 		_ = a.Close()
 		return nil, err
@@ -127,11 +138,19 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Option
 	return a, nil
 }
 
+// logPhase records how long a start-up phase took (start-up can be slow on a large database).
+func (a *App) logPhase(phase string, since time.Time) {
+	a.Log.Info("startup phase", "event.action", "startup.phase", "phase", phase, "event.duration_ms", time.Since(since).Milliseconds())
+}
+
 func (a *App) init(ctx context.Context, opts Options) error {
 	cfg := a.Cfg
+	t0 := time.Now()
 	if err := ensureInstallation(ctx, a.Store); err != nil {
 		return err
 	}
+	a.logPhase("installation", t0)
+	t0 = time.Now()
 	kek, err := keyring.LoadKEK(keyring.Source{Kind: cfg.KEK.Source, File: cfg.KEK.File, Production: cfg.IsProduction(), DataDir: cfg.DataDir,
 		Environ: opts.Environ})
 	if err != nil {
@@ -141,6 +160,7 @@ func (a *App) init(ctx context.Context, opts Options) error {
 	if a.Keyring, err = keyring.Load(ctx, a.Store, kek); err != nil {
 		return err
 	}
+	a.logPhase("keyring", t0)
 	a.Audit = audit.NewWriter(a.Keyring, a.Metrics)
 	if err := a.openAuditSink(); err != nil {
 		return err
@@ -164,9 +184,11 @@ func (a *App) init(ctx context.Context, opts Options) error {
 	a.Catalog = catalog.New(a.Store, a.Audit, a.Keyring, a.Clock, a.Metrics, a.Log.With("component", "catalog"))
 	a.Catalog.MaxEntities = cfg.Limits.MaxEntities
 	a.Catalog.DefaultRemovalPercent = cfg.Limits.MaxRemovalPercent
+	t0 = time.Now()
 	if err := a.Catalog.SeedBuiltins(ctx); err != nil {
 		return fmt.Errorf("seed built-in kinds: %w", err)
 	}
+	a.logPhase("catalog.seed", t0)
 	oidcClient, err := a.Guard.Client(safehttp.Policy{Timeout: 20 * time.Second, InsecureHTTP: !cfg.IsProduction()})
 	if err != nil {
 		return err
@@ -199,7 +221,12 @@ func (a *App) init(ctx context.Context, opts Options) error {
 	if opts.SkipModules {
 		return nil
 	}
-	return a.initModules(ctx)
+	t0 = time.Now()
+	if err := a.initModules(ctx); err != nil {
+		return err
+	}
+	a.logPhase("modules", t0)
+	return nil
 }
 
 // Secure reports whether the deployment is served over https.
