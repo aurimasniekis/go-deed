@@ -52,16 +52,25 @@ func runServe(ctx context.Context, args []string, _, stderr io.Writer) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	a, err := openApp(ctx, *cfgPath, stderr, true)
+	cfg, err := loadConfig(*cfgPath)
 	if err != nil {
+		return err
+	}
+	log := deedlog.New(stderr, cfg.Log.Level, cfg.Log.Format)
+	slog.SetDefault(log)
+	// Listen first: opening a large database (integrity check) can take minutes, and the process must answer
+	// /healthz and /readyz meanwhile.
+	boot, err := app.StartBootstrap(ctx, cfg, log)
+	if err != nil {
+		return err
+	}
+	a, err := app.Open(ctx, cfg, log, app.Options{OnPhase: boot.SetPhase})
+	if err != nil {
+		boot.Close(ctx)
 		return err
 	}
 	defer a.Close()
-	ls, err := a.Listen(ctx)
-	if err != nil {
-		return err
-	}
-	return a.Serve(ctx, ls)
+	return a.Serve(ctx, boot.Listeners)
 }
 
 func runMigrate(ctx context.Context, args []string, stdout, stderr io.Writer) error {
