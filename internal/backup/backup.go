@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -146,6 +147,54 @@ type Options struct {
 type Service struct {
 	o       Options
 	running atomic.Bool
+
+	mu        sync.Mutex
+	manifests map[string]cachedManifest // by backup id; manifests are immutable once written
+}
+
+type cachedManifest struct {
+	env envelope
+	m   BackupManifest
+}
+
+// ListVerified is the package-level ListVerified over this service's store, reusing manifests it has already read so
+// only manifests not seen before cost a GetObject.
+func (s *Service) ListVerified(ctx context.Context, keys []ed25519.PublicKey) ([]StoredBackup, error) {
+	rs, err := s.list(ctx, s.o.Objects)
+	if err != nil {
+		return nil, err
+	}
+	markVerified(rs, keys)
+	return rs, nil
+}
+
+func (s *Service) cached(id string) (cachedManifest, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.manifests[id]
+	return c, ok
+}
+
+// keepManifests replaces the cache with the entries still listed, bounding it by what storage holds.
+func (s *Service) keepManifests(rs []StoredBackup) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := make(map[string]cachedManifest, len(rs))
+	for _, r := range rs {
+		if r.Manifest != nil {
+			next[r.ID] = cachedManifest{env: r.env, m: *r.Manifest}
+		}
+	}
+	s.manifests = next
+}
+
+func (s *Service) list(ctx context.Context, objs ObjectStore) ([]StoredBackup, error) {
+	rs, err := listBackups(ctx, objs, s.cached)
+	if err != nil {
+		return nil, err
+	}
+	s.keepManifests(rs)
+	return rs, nil
 }
 
 // New returns the service.
@@ -399,6 +448,11 @@ type StoredBackup struct {
 
 // List returns the backups in storage, newest first. Manifests are parsed but not verified.
 func List(ctx context.Context, objs ObjectStore) ([]StoredBackup, error) {
+	return listBackups(ctx, objs, nil)
+}
+
+// listBackups is List with an optional manifest cache lookup consulted before reading a manifest.
+func listBackups(ctx context.Context, objs ObjectStore, cached func(id string) (cachedManifest, bool)) ([]StoredBackup, error) {
 	infos, err := objs.List(ctx, backupPrefix)
 	if err != nil {
 		return nil, err
@@ -422,7 +476,15 @@ func List(ctx context.Context, objs ObjectStore) ([]StoredBackup, error) {
 	out := make([]StoredBackup, 0, len(byID))
 	for _, r := range byID {
 		if r.Complete {
-			if env, m, err := readManifest(ctx, objs, r.ID); err == nil {
+			if c, ok := (func() (cachedManifest, bool) {
+				if cached == nil {
+					return cachedManifest{}, false
+				}
+				return cached(r.ID)
+			})(); ok {
+				m := c.m
+				r.Manifest, r.Created, r.KeyID, r.env = &m, m.Created, c.env.KeyID, c.env
+			} else if env, m, err := readManifest(ctx, objs, r.ID); err == nil {
 				r.Manifest, r.Created, r.KeyID, r.env = &m, m.Created, env.KeyID, env
 			}
 		}
@@ -439,10 +501,14 @@ func ListVerified(ctx context.Context, objs ObjectStore, keys []ed25519.PublicKe
 	if err != nil {
 		return nil, err
 	}
+	markVerified(rs, keys)
+	return rs, nil
+}
+
+func markVerified(rs []StoredBackup, keys []ed25519.PublicKey) {
 	for i := range rs {
 		rs[i].Verified = rs[i].Manifest != nil && verifyEnvelope(rs[i].env, keys)
 	}
-	return rs, nil
 }
 
 func verifyEnvelope(env envelope, keys []ed25519.PublicKey) bool {
@@ -518,7 +584,7 @@ func (s *Service) Prune(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	rs, err := ListVerified(ctx, s.o.Objects, []ed25519.PublicKey{k.Public().(ed25519.PublicKey)})
+	rs, err := s.ListVerified(ctx, []ed25519.PublicKey{k.Public().(ed25519.PublicKey)})
 	if err != nil {
 		return 0, err
 	}
@@ -542,10 +608,19 @@ func (s *Service) Prune(ctx context.Context) (int, error) {
 		}
 	}
 	n := 0
+	var failed []error
+	// A backup that cannot be deleted (an object lock still holds it, say) is logged and skipped so older ones that
+	// can be deleted are still reached.
+	fail := func(id string, err error) {
+		s.o.Log.Warn("backup prune: cannot delete backup; skipping it", "backup.id", id, "error.message", err.Error())
+		failed = append(failed, fmt.Errorf("backup %s: %w", id, err))
+	}
+drop:
 	for _, r := range drop {
 		objs, err := s.o.Objects.List(ctx, backupPrefix+r.ID+"/")
 		if err != nil {
-			return n, err
+			fail(r.ID, err)
+			continue
 		}
 		// Manifest first: a half-deleted backup is then incomplete, never a complete one with missing objects.
 		slices.SortFunc(objs, func(a, b ObjectInfo) int {
@@ -560,7 +635,9 @@ func (s *Service) Prune(ctx context.Context) (int, error) {
 		})
 		for _, o := range objs {
 			if err := s.o.Objects.Delete(ctx, o.Key); err != nil {
-				return n, fmt.Errorf("delete %s (object lock?): %w", o.Key, err)
+				// The manifest sorts first, so when it fails nothing else of this backup has been touched.
+				fail(r.ID, fmt.Errorf("delete %s (object lock?): %w", o.Key, err))
+				continue drop
 			}
 		}
 		n++
@@ -579,7 +656,7 @@ func (s *Service) Prune(ctx context.Context) (int, error) {
 			}
 		}
 	}
-	return n, nil
+	return n, errors.Join(failed...)
 }
 
 // unfinishedRuns lists backup runs of the last 30 days that did not succeed (failed, or interrupted while running).

@@ -5,6 +5,15 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
 
 ## [Unreleased]
 
+### Fixed
+- Backup pruning no longer stops at the first backup it cannot delete. With an object-lock retention on the bucket,
+  the newest droppable backup is still locked, and the old unlocked ones were never reached, so storage grew without
+  bound. Prune now logs each backup it cannot delete (`backup.id`, error), skips it and carries on, then still reports
+  the failure.
+- Backups no longer re-read every stored manifest on each prune and each *Backups* page refresh: manifests are
+  immutable, so they are cached by backup id and only new ones are fetched, which stops storage read requests growing
+  with the number of stored backups.
+
 ## [0.7.2] - 2026-10-29
 
 No schema migration and no re-merge: a dependency update for a security fix.

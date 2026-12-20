@@ -299,6 +299,107 @@ func TestPruneDropsIncompleteAndOld(t *testing.T) {
 	}
 }
 
+func TestPruneSkipsLockedBackupsAndContinues(t *testing.T) {
+	mem := NewMem()
+	r := newRig(t, mem)
+	mem.Now = r.env.Clock.Now
+	ctx := context.Background()
+	var ids []string
+	for i := 0; i < 4; i++ {
+		run, err := r.svc.Run(ctx, "schedule", audit.System)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, run.ID)
+		r.env.Clock.Advance(25 * time.Hour)
+	}
+	r.svc.o.Retention = Retention{Daily: 1}
+	locked := ids[2]
+	before := 0
+	for _, k := range mem.Keys() {
+		if strings.HasPrefix(k, backupPrefix+locked+"/") {
+			before++
+		}
+	}
+	mem.Fail = func(op, key string) error {
+		if op == "delete" && strings.HasPrefix(key, backupPrefix+locked+"/") {
+			return errors.New("The object is locked by the bucket policy")
+		}
+		return nil
+	}
+	n, err := r.svc.Prune(ctx)
+	if err == nil || !strings.Contains(err.Error(), locked) {
+		t.Fatalf("prune error = %v, want one naming %s", err, locked)
+	}
+	if n != 2 {
+		t.Fatalf("deleted %d backups, want 2", n)
+	}
+	after := 0
+	for _, k := range mem.Keys() {
+		for _, gone := range ids[:2] {
+			if strings.HasPrefix(k, backupPrefix+gone+"/") {
+				t.Fatalf("%s survived prune", k)
+			}
+		}
+		if strings.HasPrefix(k, backupPrefix+locked+"/") {
+			after++
+		}
+	}
+	// The manifest goes first and failed, so the locked backup keeps every object and stays complete.
+	if after != before {
+		t.Fatalf("locked backup has %d objects, want %d", after, before)
+	}
+	rs, _ := List(ctx, mem)
+	if len(rs) != 2 || !rs[1].Complete {
+		t.Fatalf("remaining backups: %+v", rs)
+	}
+}
+
+func TestPruneReadsEachManifestOnce(t *testing.T) {
+	mem := NewMem()
+	r := newRig(t, mem)
+	mem.Now = r.env.Clock.Now
+	ctx := context.Background()
+	gets := 0
+	mem.Fail = func(op, key string) error {
+		if op == "get" && strings.HasSuffix(key, "/"+manifestName) {
+			gets++
+		}
+		return nil
+	}
+	// Run prunes after each backup, so this already exercises the steady state: one read per new manifest.
+	for i := 0; i < 3; i++ {
+		if _, err := r.svc.Run(ctx, "schedule", audit.System); err != nil {
+			t.Fatal(err)
+		}
+		r.env.Clock.Advance(time.Hour)
+	}
+	if gets != 3 {
+		t.Fatalf("three runs read %d manifests, want 3", gets)
+	}
+	if _, err := r.svc.Prune(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if gets != 3 {
+		t.Fatalf("second prune read manifests again: %d gets", gets)
+	}
+	run, err := r.svc.Run(ctx, "schedule", audit.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gets != 4 {
+		t.Fatalf("fourth run: %d reads in total, want 4", gets)
+	}
+	gets = 0
+	rs, err := r.svc.ListVerified(ctx, r.verify)
+	if err != nil || len(rs) == 0 || !rs[0].Verified || rs[0].ID != run.ID {
+		t.Fatalf("list: %v (%d backups)", err, len(rs))
+	}
+	if gets != 0 {
+		t.Fatalf("listing re-read %d cached manifests", gets)
+	}
+}
+
 // aborting records AbortIncomplete calls on top of the in-memory store.
 type aborting struct {
 	*Mem

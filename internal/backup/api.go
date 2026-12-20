@@ -71,7 +71,7 @@ func (a *API) Register(api huma.API, d *httpapi.Deps) {
 			}
 			if in.Remote && a.Service.Configured() {
 				k, _ := SigningKey(a.Service.o.Keyring)
-				rs, err := ListVerified(ctx, a.Service.Objects(), []ed25519.PublicKey{k.Public().(ed25519.PublicKey)})
+				rs, err := a.Service.ListVerified(ctx, []ed25519.PublicKey{k.Public().(ed25519.PublicKey)})
 				if err != nil {
 					out.Body.RemoteErr = "storage unavailable: " + err.Error()
 				}
