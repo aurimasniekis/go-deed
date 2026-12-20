@@ -11,6 +11,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // MaxBytes bounds an uploaded SVG.
@@ -160,6 +161,17 @@ func Sanitize(in []byte) ([]byte, bool, error) {
 	return out.Bytes(), mono, nil
 }
 
+// normalizeValue drops whitespace and control characters and lowercases, so that obfuscated schemes and url( tokens
+// are checked the way a browser reads them.
+func normalizeValue(v string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, v)
+}
+
 func safeValue(attr, v string) bool {
 	if len(v) > 16<<10 {
 		return false
@@ -173,13 +185,21 @@ func safeValue(attr, v string) bool {
 	if !valueRE.MatchString(v) {
 		return false
 	}
-	low := strings.ToLower(v)
-	if strings.Contains(low, "javascript") || strings.Contains(low, "expression") || strings.Contains(low, "data:") {
+	norm := normalizeValue(v)
+	if strings.ContainsRune(norm, '\\') || strings.Contains(norm, "javascript") || strings.Contains(norm, "expression") || strings.Contains(norm, "data:") {
 		return false
 	}
-	for _, m := range urlRE.FindAllStringSubmatch(v, -1) {
-		if !localRef.MatchString(strings.Trim(strings.TrimSpace(m[1]), `'"`)) {
+	// Every url( must be a complete url(#local). An unclosed url( is not matched by urlRE, so counting catches it,
+	// and a nested url( fails because its inner text is not a local reference.
+	if n := strings.Count(norm, "url("); n > 0 {
+		matches := urlRE.FindAllStringSubmatch(norm, -1)
+		if len(matches) != n {
 			return false
+		}
+		for _, m := range matches {
+			if !localRef.MatchString(strings.Trim(m[1], `'"`)) {
+				return false
+			}
 		}
 	}
 	return true
