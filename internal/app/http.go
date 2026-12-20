@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/aurimasniekis/go-deed/internal/buildinfo"
+	"github.com/aurimasniekis/go-deed/internal/config"
 	"github.com/aurimasniekis/go-deed/internal/httpapi"
 	"github.com/aurimasniekis/go-deed/internal/httpx"
 	"github.com/aurimasniekis/go-deed/internal/webui"
@@ -153,8 +154,10 @@ func (a *App) ManagementHandler() http.Handler {
 	return mux
 }
 
-func (a *App) tlsConfig() (*tls.Config, error) {
-	c := a.Cfg.HTTP
+func (a *App) tlsConfig() (*tls.Config, error) { return tlsConfig(a.Cfg) }
+
+func tlsConfig(cfg *config.Config) (*tls.Config, error) {
+	c := cfg.HTTP
 	if c.TLSCertFile == "" {
 		return nil, nil
 	}
@@ -181,6 +184,7 @@ func (a *App) tlsConfig() (*tls.Config, error) {
 // Listeners are bound sockets (tests bind :0 and read the addresses).
 type Listeners struct {
 	Public, Management net.Listener
+	boot               *servers
 }
 
 // Listen binds both listeners.
@@ -200,36 +204,24 @@ func (a *App) Listen(ctx context.Context) (*Listeners, error) {
 
 // Serve runs both servers and the background loops until ctx is canceled, then shuts down gracefully:
 // readiness off → HTTP shutdown (15 s) → loops stop → (caller) store close.
+//
+// When ls came from Bootstrap the servers are already accepting connections (answering "starting"); Serve swaps
+// the real handlers in.
 func (a *App) Serve(ctx context.Context, ls *Listeners) error {
 	tc, err := a.tlsConfig()
 	if err != nil {
 		return err
 	}
-	c := a.Cfg.HTTP
-	public := &http.Server{Handler: a.PublicHandler(), ReadHeaderTimeout: c.ReadHeaderTimeout.D(), ReadTimeout: c.ReadTimeout.D(), //nolint:contextcheck // per-request contexts
-		WriteTimeout: c.WriteTimeout.D(), IdleTimeout: c.IdleTimeout.D(), MaxHeaderBytes: c.MaxHeaderBytes, TLSConfig: tc,
-		BaseContext: func(net.Listener) context.Context { return ctx }}
-	mgmt := &http.Server{Handler: a.ManagementHandler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
-		WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+	srv := ls.boot
+	if srv == nil {
+		srv = startServers(ctx, a.Cfg, tc, ls, startupHandler(func() string { return "" }), http.NotFoundHandler())
+	}
+	srv.pubH.set(a.PublicHandler()) //nolint:contextcheck // per-request contexts
+	srv.mgmtH.set(a.ManagementHandler())
+	public, mgmt := srv.public, srv.mgmt
 	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() error {
-		var err error
-		if tc != nil {
-			err = public.ServeTLS(ls.Public, "", "")
-		} else {
-			err = public.Serve(ls.Public)
-		}
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
-	})
-	g.Go(func() error {
-		if err := mgmt.Serve(ls.Management); !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
-		return nil
-	})
+	g.Go(func() error { return <-srv.pubErr })
+	g.Go(func() error { return <-srv.mgmtErr })
 	loopCtx, stopLoops := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})
 	go func() {

@@ -5,6 +5,13 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
 
 ## [Unreleased]
 
+### Fixed
+- Restarts on a large database no longer look like an outage: `deed serve` binds its listeners before opening the
+  database. The public listener answers 503 and the management listener answers `/healthz` (live) and `/readyz`
+  (503 `starting: <phase>`) while the start-up integrity check runs (about 3 minutes on 5.3 GB, previously no
+  listener at all). The check is unchanged and a corrupt database still stops the process before anything is served.
+- Start-up logs the duration of each phase (`startup phase`, `phase`, `event.duration_ms`).
+
 ## [0.7.3] - 2026-12-20
 
 No schema migration and no re-merge: backup and prune fixes, and dependency updates for security fixes.
