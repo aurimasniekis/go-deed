@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<svg xmlns=\"http://www.w3.org/2000/svg\">0 on</svg>")

@@ -1,7 +1,11 @@
 package icons
 
 import (
+	"bytes"
+	"encoding/xml"
 	"errors"
+	"fmt"
+	"io"
 	"strings"
 	"testing"
 )
@@ -87,11 +91,40 @@ func FuzzSanitize(f *testing.F) {
 		if err != nil || string(again) != string(out) {
 			t.Fatalf("not idempotent: %q -> %q (%v)", out, again, err)
 		}
-		low := strings.ToLower(string(out))
-		for _, bad := range []string{"<script", "javascript:", "foreignobject", " on", "<style"} {
-			if strings.Contains(low, bad) && !strings.Contains(low, "<title") {
-				t.Fatalf("%q in %q", bad, out)
-			}
+		if problem := activeContent(out); problem != "" {
+			t.Fatalf("%s in %q", problem, out)
 		}
 	})
+}
+
+// activeContent reports the first active-content problem in a sanitized SVG: an element outside the output
+// vocabulary, an event-handler attribute (any name starting with "on"), or a script or data URL in an attribute
+// value. It walks the parsed markup, so text content such as "0 on" is never mistaken for an attribute.
+func activeContent(out []byte) string {
+	dec := xml.NewDecoder(bytes.NewReader(out))
+	dec.Strict = true
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return ""
+		}
+		if err != nil {
+			return "unparseable output: " + err.Error()
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if !allowedElements[se.Name.Local] {
+			return fmt.Sprintf("element <%s>", se.Name.Local)
+		}
+		for _, a := range se.Attr {
+			if strings.HasPrefix(strings.ToLower(a.Name.Local), "on") {
+				return fmt.Sprintf("event attribute %s on <%s>", a.Name.Local, se.Name.Local)
+			}
+			if v := strings.ToLower(a.Value); strings.Contains(v, "javascript:") || strings.Contains(v, "data:") {
+				return fmt.Sprintf("script or data URL in %s on <%s>", a.Name.Local, se.Name.Local)
+			}
+		}
+	}
 }
