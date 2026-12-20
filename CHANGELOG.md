@@ -5,6 +5,13 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
 
 ## [Unreleased]
 
+### Security
+- Go 1.27.5 (was 1.27.3) for the standard-library findings GO-2026-6859, GO-2026-7037, GO-2026-7038, GO-2026-7039
+  and GO-2026-7049.
+- golang.org/x/net v0.65.0 (was v0.61.0) for GO-2026-7051 and GO-2026-7052. golang.org/x/crypto v0.61.0 (was v0.58.0)
+  moves with it as a transitive dependency.
+- klauspost/compress v1.21.0 (was v1.20.1) for GO-2026-6865 (panic on two-block frames).
+
 ### Fixed
 - Backup pruning no longer stops at the first backup it cannot delete. With an object-lock retention on the bucket,
   the newest droppable backup is still locked, and the old unlocked ones were never reached, so storage grew without
