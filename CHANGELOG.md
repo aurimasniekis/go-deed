@@ -5,6 +5,10 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-20
+
+No schema migration and no re-merge: observed change-log coalescing, a restart that stays reachable while the start-up check runs, and an icon sanitizer fix.
+
 ### Security
 - SVG icon sanitizer rejects an unclosed or nested `url(` and any value containing a backslash, so an external
   reference can no longer pass as `fill="url(https://…"`. Low impact: icons are rendered through `<img>`.
@@ -284,7 +288,8 @@ First release. It has not been externally reviewed; see [SECURITY.md](SECURITY.m
 - Go SDK (`pkg/deedclient`), `deed-agent` (Docker), synthetic demo seed.
 - Deployment assets (distroless image, compose, systemd), Grafana dashboard and alert rules, Cloudflare guide.
 
-[Unreleased]: https://github.com/aurimasniekis/go-deed/compare/v0.7.3...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-deed/compare/v0.7.4...HEAD
+[0.7.4]: https://github.com/aurimasniekis/go-deed/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/aurimasniekis/go-deed/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/aurimasniekis/go-deed/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/aurimasniekis/go-deed/compare/v0.7.0...v0.7.1
