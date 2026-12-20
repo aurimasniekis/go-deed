@@ -42,7 +42,11 @@ func (a *App) initMaintenance() {
 		if n > 0 {
 			a.Log.Info("compacted tombstones", "event.action", "catalog.compact", "count", n)
 		}
-		if err := a.Catalog.PruneChangeLog(ctx, a.Clock.Now().Add(-r.ChangeLog.D())); err != nil {
+		pruned, err := a.Catalog.PruneChangeLog(ctx, a.Clock.Now().Add(-r.ChangeLog.D()))
+		if pruned > 0 {
+			a.Log.Info("pruned change log", "event.action", "catalog.prune_changes", "count", pruned)
+		}
+		if err != nil {
 			return err
 		}
 		return a.Store.W().TxNamed(ctx, "maintain.prune", func(tx *store.Tx) error {
