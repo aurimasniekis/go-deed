@@ -55,12 +55,13 @@ func TestPruneChangeLogInBatches(t *testing.T) {
 	}
 }
 
-// The batch select must search ix_change_at; an ORDER BY seq makes SQLite scan the whole table
+// The batch delete must search ix_change_at; an ORDER BY seq makes SQLite scan the whole table
 // under the write lock even when nothing is left to delete.
 func TestPruneChangeLogBatchUsesIndex(t *testing.T) {
 	ctx := context.Background()
 	s := storetest.Open(t)
-	rows, err := s.R().QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT seq FROM change_log WHERE at < ? LIMIT ?`, 1, 100)
+	query := "EXPLAIN QUERY PLAN DELETE FROM change_log WHERE seq IN (" + changeLogPruneSelect + ")"
+	rows, err := s.R().QueryContext(ctx, query, 1, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +79,7 @@ func TestPruneChangeLogBatchUsesIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Join(plan, "; ")
-	if !strings.Contains(got, "ix_change_at") || strings.Contains(got, "SCAN") {
-		t.Fatalf("batch select plan = %q; want a SEARCH using ix_change_at", got)
+	if !strings.Contains(got, "ix_change_at") || strings.Contains(got, "SCAN change_log") {
+		t.Fatalf("batch delete plan = %q; want a SEARCH using ix_change_at and no SCAN change_log", got)
 	}
 }

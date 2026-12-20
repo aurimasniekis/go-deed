@@ -676,6 +676,9 @@ func (s *Service) Compact(ctx context.Context, cutoff time.Time) (int64, error) 
 // changeLogPruneBatch bounds one prune transaction, so the write lock is never held for a multi-GB delete.
 const changeLogPruneBatch = 5000
 
+// changeLogPruneSelect picks one batch of old rows; it must search ix_change_at (see TestPruneChangeLogBatchUsesIndex).
+const changeLogPruneSelect = "SELECT seq FROM change_log WHERE at < ? LIMIT ?"
+
 // PruneChangeLog deletes change-log rows older than cutoff and returns how many it removed. It works in short
 // transactions of at most changeLogPruneBatch rows each (ADR-001) and stops early when ctx is cancelled.
 func (s *Service) PruneChangeLog(ctx context.Context, cutoff time.Time) (int64, error) {
@@ -691,7 +694,7 @@ func (s *Service) pruneChangeLog(ctx context.Context, cutoff time.Time, batch in
 		var n int64
 		err := s.Store.W().TxNamed(ctx, "catalog.prune_changes", func(tx *store.Tx) error {
 			var err error
-			n, err = tx.ExecN(ctx, `DELETE FROM change_log WHERE seq IN (SELECT seq FROM change_log WHERE at < ? LIMIT ?)`, cutoff.UnixMicro(), batch)
+			n, err = tx.ExecN(ctx, "DELETE FROM change_log WHERE seq IN ("+changeLogPruneSelect+")", cutoff.UnixMicro(), batch)
 			return err
 		})
 		total += n
