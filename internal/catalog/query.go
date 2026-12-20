@@ -612,6 +612,13 @@ func (s *Service) LatestSeq(ctx context.Context) (int64, error) {
 	return seq.Int64, err
 }
 
+// OldestSeq returns the oldest change-log sequence number still stored (0 when the log is empty).
+func (s *Service) OldestSeq(ctx context.Context) (int64, error) {
+	var seq sql.NullInt64
+	err := s.Store.R().QueryRowContext(ctx, `SELECT MIN(seq) FROM change_log`).Scan(&seq)
+	return seq.Int64, err
+}
+
 // Relation is the API view of a relationship.
 type Relation struct {
 	ID            string         `json:"id"`

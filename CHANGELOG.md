@@ -22,6 +22,12 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
   middle-page start-up path is now tested through `runServe`; a TLS config failure in `Serve` shuts down the
   start-up servers.
 - Start-up logs the duration of each phase (`startup phase`, `phase`, `event.duration_ms`).
+- Observed-only entity changes (runtime status such as Pulse subject counters, with nothing in the effective
+  document changed) no longer pile up in the change log, where they could make up nearly all of the database. Each
+  such change now replaces the entity's earlier observed row, so an entity keeps one: its latest (ADR-014). Live
+  updates, the snapshot dry-run preview and the `/api/v1` changes and history endpoints are unchanged. Every change
+  still gets a new sequence number, now with gaps. SSE resume across such a gap replays and does not force a resync.
+  Existing rows drain as entities change again, or by retention. No schema migration.
 
 ## [0.7.3] - 2026-12-20
 

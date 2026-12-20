@@ -891,7 +891,23 @@ func diffPointers(old, cur map[string]any) []string {
 	return out
 }
 
+// observedCoalesceSelect picks the entity's earlier observed-only change-log rows, newest first, so
+// emitEntityChange can replace them with the new one (docs/adr/014-observed-change-coalescing.md). It must search
+// ix_change_object (see TestObservedCoalesceUsesIndex).
+const observedCoalesceSelect = "SELECT seq FROM change_log WHERE object_id = ? AND object_type = 'entity' AND action = 'observed' ORDER BY seq DESC LIMIT ?"
+
+// observedCoalesceBatch bounds the rows one observed change removes. In steady state there is at most one earlier
+// row; the bound keeps the first change after an upgrade cheap while an old backlog drains a batch at a time.
+const observedCoalesceBatch = 100
+
 func (s *Service) emitEntityChange(ctx context.Context, tx *store.Tx, ch *EntityChange, o recomputeOpts) error {
+	if ch.Action == "observed" {
+		// Observed-only status churn keeps one change-log row per entity: the new row (new seq, so live clients and
+		// dry-run previews still see it) replaces the earlier observed rows instead of piling up history.
+		if _, err := tx.Exec(ctx, "DELETE FROM change_log WHERE seq IN ("+observedCoalesceSelect+")", ch.EntityID, observedCoalesceBatch); err != nil {
+			return err
+		}
+	}
 	summary := map[string]any{"kind": ch.Kind, "name": ch.Name, "changed": ch.Changed}
 	if !ch.Valid {
 		summary["invalid"] = true

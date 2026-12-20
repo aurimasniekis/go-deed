@@ -244,16 +244,20 @@ func (h *Hub) drain(ctx context.Context, s *sse, readable []string, cursor int64
 	}
 }
 
+// withinAge reports whether the change log can still replay everything after last. Sequence gaps are normal: an
+// observed-only change replaces the entity's earlier observed row (ADR-014), so the row after last may be gone
+// without anything being lost. Only retention pruning loses changes, and it removes the oldest rows, so replay is
+// possible while the oldest stored row is not newer than last+1 and the next stored change is recent.
 func (h *Hub) withinAge(ctx context.Context, last int64) bool {
+	oldest, err := h.Catalog.OldestSeq(ctx)
+	if err != nil || oldest > last+1 {
+		return false
+	}
 	evs, err := h.Catalog.Changes(ctx, catalog.ChangeFilter{AfterSeq: last, Limit: 1, Ascending: true})
 	if err != nil {
 		return false
 	}
-	if len(evs) == 0 {
-		return true
-	}
-	// The next event must still exist (not pruned) and be recent.
-	return evs[0].Seq == last+1 && h.Clock.Now().Sub(evs[0].At) <= ReplayAge
+	return len(evs) == 0 || h.Clock.Now().Sub(evs[0].At) <= ReplayAge
 }
 
 func (h *Hub) readable(ctx context.Context, p *authn.Principal, want []string) ([]string, error) {

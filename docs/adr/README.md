@@ -17,3 +17,4 @@
 | [011c](011c-edge-styling.md) | Edge styling and the map options panel | Accepted |
 | [012](012-operations.md) | Operations: listeners, proxies, Cloudflare | Accepted |
 | [013](013-source-providers.md) | Pluggable source providers | Accepted |
+| [014](014-observed-change-coalescing.md) | Coalescing observed-only changes in the change log | Accepted |
