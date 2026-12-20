@@ -74,6 +74,9 @@ func TestPruneChangeLogBatchUsesIndex(t *testing.T) {
 		}
 		plan = append(plan, detail)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	got := strings.Join(plan, "; ")
 	if !strings.Contains(got, "ix_change_at") || strings.Contains(got, "SCAN") {
 		t.Fatalf("batch select plan = %q; want a SEARCH using ix_change_at", got)
