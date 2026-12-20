@@ -691,7 +691,7 @@ func (s *Service) pruneChangeLog(ctx context.Context, cutoff time.Time, batch in
 		var n int64
 		err := s.Store.W().TxNamed(ctx, "catalog.prune_changes", func(tx *store.Tx) error {
 			var err error
-			n, err = tx.ExecN(ctx, `DELETE FROM change_log WHERE seq IN (SELECT seq FROM change_log WHERE at < ? ORDER BY seq LIMIT ?)`, cutoff.UnixMicro(), batch)
+			n, err = tx.ExecN(ctx, `DELETE FROM change_log WHERE seq IN (SELECT seq FROM change_log WHERE at < ? LIMIT ?)`, cutoff.UnixMicro(), batch)
 			return err
 		})
 		total += n
