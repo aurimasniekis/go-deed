@@ -108,7 +108,9 @@ VOLUME ["/var/lib/deed"]
 # Prometheus on the compose network can scrape it; never publish that port.
 EXPOSE 8080/tcp
 STOPSIGNAL SIGTERM
-HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
+# start-period 5m: `deed serve` listens first but /readyz answers 503 while the start-up integrity check runs
+# (about 3 minutes on a 5.3 GB database); failures inside the period do not count towards --retries.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=5m --retries=3 \
   CMD ["/usr/local/bin/deed", "healthcheck", "-url", "http://127.0.0.1:9464/readyz"]
 ENTRYPOINT ["/usr/local/bin/deed"]
 CMD ["serve"]

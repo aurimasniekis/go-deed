@@ -210,6 +210,11 @@ func (a *App) Listen(ctx context.Context) (*Listeners, error) {
 func (a *App) Serve(ctx context.Context, ls *Listeners) error {
 	tc, err := a.tlsConfig()
 	if err != nil {
+		if ls.boot != nil { // the start-up servers are still listening; don't leak them
+			sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			_ = errors.Join(ls.boot.public.Shutdown(sctx), ls.boot.mgmt.Shutdown(sctx))
+		}
 		return err
 	}
 	srv := ls.boot

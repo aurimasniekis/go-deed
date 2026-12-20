@@ -10,13 +10,24 @@ groups:
         annotations:
           summary: "Deed metrics endpoint is unreachable"
           description: "{{ $labels.instance }} has not been scraped for 2 minutes."
+      # While starting, /metrics answers with deed_ready 0 and deed_starting 1 (the integrity check on a large database
+      # takes minutes), so up stays 1. A normal start must not page; a stuck one does (DeedStartupStuck).
       - alert: DeedNotReady
-        expr: deed_ready == 0
+        expr: deed_ready == 0 unless on(instance, job) deed_starting == 1
         for: 5m
         labels: {severity: critical}
         annotations:
           summary: "Deed reports not ready"
           description: "/readyz has failed for 5 minutes on {{ $labels.instance }} (database, keyring or migrations)."
+      - alert: DeedStartupStuck
+        # max_over_time bridges the stale gaps of a crash loop (each restart drops the series for a scrape or two),
+        # which would otherwise reset the for: timer and hide a process that never finishes starting.
+        expr: max_over_time(deed_starting[2m]) == 1
+        for: 15m
+        labels: {severity: critical}
+        annotations:
+          summary: "Deed has been starting for more than 15 minutes"
+          description: "{{ $labels.instance }} is still in its start-up phase (integrity check, migrations); check the logs."
       - alert: DeedHigh5xxRate
         expr: |
           sum by (instance) (rate(deed_http_requests_total{code=~"5.."}[5m]))

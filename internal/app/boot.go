@@ -8,9 +8,11 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/aurimasniekis/go-deed/internal/buildinfo"
 	"github.com/aurimasniekis/go-deed/internal/config"
 )
 
@@ -70,6 +72,23 @@ func startupHandler(phase func() string) http.Handler {
 	})
 }
 
+// startupMetrics serves a minimal exposition while the app starts, so a scrape succeeds (up=1) instead of
+// recording an outage: deed_ready 0, deed_starting 1, the current phase and build info. The series names and
+// labels match the real registry (deed_build_info, deed_ready, deed_starting), which takes over after start-up;
+// only deed_startup_phase exists solely here.
+func startupMetrics(phase func() string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		bi := buildinfo.Get()
+		esc := strings.NewReplacer(`\\`, `\\\\`, `"`, `\"`, "\n", `\n`)
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		_, _ = fmt.Fprintf(w, "# HELP deed_ready 1 when the instance reports ready.\n# TYPE deed_ready gauge\ndeed_ready 0\n"+
+			"# HELP deed_starting 1 while the process is still starting (start-up exposition), 0 once the real registry serves.\n# TYPE deed_starting gauge\ndeed_starting 1\n"+
+			"# HELP deed_startup_phase Current start-up phase (only exported while starting).\n# TYPE deed_startup_phase gauge\ndeed_startup_phase{phase=\"%s\"} 1\n"+
+			"# HELP deed_build_info Build information.\n# TYPE deed_build_info gauge\ndeed_build_info{version=\"%s\",go_version=\"%s\"} 1\n",
+			esc.Replace(phase()), esc.Replace(bi.Version), esc.Replace(bi.GoVersion))
+	})
+}
+
 // Bootstrap binds both listeners and starts serving immediately, before the database is opened: the public listener
 // answers 503 for everything and the management listener answers /healthz (live) and /readyz (503, naming the
 // start-up phase). Nothing from the database is served until Open has finished (including the integrity check) and
@@ -104,6 +123,7 @@ func StartBootstrap(ctx context.Context, cfg *config.Config, log *slog.Logger) (
 	mgmt.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		startupHandler(b.Phase).ServeHTTP(w, r)
 	})
+	mgmt.Handle("GET /metrics", startupMetrics(b.Phase))
 	mgmt.Handle("/", startupHandler(b.Phase))
 	b.srv = startServers(ctx, cfg, tc, ls, startupHandler(b.Phase), mgmt)
 	ls.boot = b.srv

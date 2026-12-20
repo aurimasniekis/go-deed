@@ -91,6 +91,7 @@ type Metrics struct {
 
 	ready     prometheus.Gauge
 	buildInfo *prometheus.GaugeVec
+	starting  prometheus.Gauge
 }
 
 const ns = "deed"
@@ -172,6 +173,8 @@ func New() *Metrics {
 
 	m.ready = prometheus.NewGauge(prometheus.GaugeOpts{Namespace: ns, Name: "ready", Help: "1 when the instance reports ready."})
 	m.buildInfo = g("", "build_info", "Build information.", "version", "go_version")
+	m.starting = prometheus.NewGauge(prometheus.GaugeOpts{Namespace: ns, Name: "starting",
+		Help: "1 while the process is still starting (start-up exposition), 0 once the real registry serves."})
 
 	m.reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		m.storeTx, m.storeBusy, m.storeWait, m.storeQueue, m.storeDBBytes, m.storeWALBytes, m.httpReqs, m.httpDur,
@@ -180,7 +183,7 @@ func New() *Metrics {
 		m.pulseConsume, m.pulseTail, m.pulseConn, m.telemetryQueries, m.telemetryDur, m.telemetryUp, m.cache,
 		m.liveClients, m.liveDropped, m.liveEvents, m.findingsOpen, m.alertsFiring, m.alertTrans,
 		m.backupLast, m.backupLastRun, m.backupRuns, m.backupDuration, m.backupBytes,
-		m.catalogEntities, m.catalogRelations, m.ready, m.buildInfo)
+		m.catalogEntities, m.catalogRelations, m.ready, m.buildInfo, m.starting)
 	return m
 }
 
