@@ -61,6 +61,64 @@ func TestBootstrapAnswersWhileStarting(t *testing.T) {
 }
 
 // A corrupt database must never be served: the listeners stay up but answer 503 until Open fails and they are closed.
+// While starting, /metrics answers 200 (so up=1) with deed_ready 0 / deed_starting 1; after the handoff the real
+// registry takes over with deed_ready 1 / deed_starting 0 and the same build_info series, and no startup-only series.
+func TestBootstrapMetricsWhileStartingThenRealRegistry(t *testing.T) {
+	cfg := testConfig(t)
+	log := slog.New(slog.DiscardHandler)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	b, err := StartBootstrap(ctx, cfg, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.SetPhase("store.quick_check")
+	mgmt := "http://" + b.Listeners.Management.Addr().String()
+	code, body := get(t, mgmt+"/metrics")
+	if code != http.StatusOK {
+		t.Fatalf("starting /metrics = %d, want 200 so the scrape succeeds", code)
+	}
+	for _, want := range []string{"deed_ready 0\n", "deed_starting 1\n", `deed_startup_phase{phase="store.quick_check"} 1`, "deed_build_info{"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("starting /metrics lacks %q:\n%s", want, body)
+		}
+	}
+	if n := strings.Count(body, "\ndeed_ready "); n != 1 {
+		t.Errorf("deed_ready appears %d times", n)
+	}
+	a, err := Open(ctx, cfg, log, Options{OnPhase: b.SetPhase})
+	if err != nil {
+		b.Close(t.Context())
+		t.Fatal(err)
+	}
+	defer a.Close()
+	done := make(chan error, 1)
+	go func() { done <- a.Serve(ctx, b.Listeners) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if c, _ := get(t, mgmt+"/readyz"); c == http.StatusOK {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("never became ready")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	_, body = get(t, mgmt+"/metrics")
+	for _, want := range []string{"deed_ready 1\n", "deed_starting 0\n", "deed_build_info{"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("ready /metrics lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "deed_startup_phase") {
+		t.Error("ready /metrics still has deed_startup_phase")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestBootstrapNeverServesCorruptDatabase(t *testing.T) {
 	cfg := testConfig(t)
 	if err := store.PrepareDataDir(cfg.DataDir); err != nil {

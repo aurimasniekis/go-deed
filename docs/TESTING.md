@@ -100,7 +100,7 @@ CI runs 10 s per target on pushes and pull requests and 5 minutes per target in 
 `deploy/monitoring/check.sh` runs `promtool check rules deed-alerts.yaml` and `promtool test rules
 deed-alerts.test.yaml` (a local `promtool`, or the pinned `prom/prometheus:v3.5.0` image), then checks that
 `deed-dashboard.json` parses and has the `deed-overview` UID. The rule tests cover `DeedDown`, `DeedNotReady`,
-`DeedSourceStale`, `DeedOutboxBacklog` and `DeedBackupMissing`.
+`DeedStartupStuck`, `DeedSourceStale`, `DeedOutboxBacklog` and `DeedBackupMissing`.
 
 ## End-to-end scenario
 `scripts/e2e.sh` (`make e2e`) runs the spec §18 scenario against real processes. Requirements: Go, Python 3,

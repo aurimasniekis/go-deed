@@ -51,7 +51,9 @@ about 100 s for a 2.9 GB database (about 3 minutes live for 5.3 GB, mostly `chan
 
 - the public listener answers `503` (`Retry-After: 5`) for every path;
 - the management listener answers `/healthz` `ok` (the process is live) and `503 starting: <phase>` on `/readyz` and
-  everything else (`/metrics` included).
+  everything else except `/metrics`, which answers 200 with a minimal exposition (`deed_ready 0`, `deed_starting 1`,
+  `deed_startup_phase{phase}`, `deed_build_info`) so Prometheus records `up=1` and `DeedDown` stays quiet. `DeedNotReady`
+  ignores instances that are starting; `DeedStartupStuck` pages if a start lasts more than 15 minutes.
 
 When the check passes the real handlers are swapped in on the same sockets and `/readyz` turns `ready`. If the check
 (or a migration, or the keyring) fails the process logs the error and exits non-zero, so a corrupt database is never
@@ -175,8 +177,8 @@ The management listener (`management.listen`, default `127.0.0.1:9464`; keep it 
 | Path | Meaning |
 |---|---|
 | `GET /healthz` | liveness: `ok` while the process serves HTTP |
-| `GET /readyz` | `ready`, or 503 `not ready: <reason>` when the keyring is not loaded, storage health is not `ok`, or the database does not answer within 2 s |
-| `GET /metrics` | Prometheus exposition |
+| `GET /readyz` | `ready`; 503 `starting: <phase>` while [start-up](#startup) is still running (integrity check, migrations); or 503 `not ready: <reason>` when the keyring is not loaded, storage health is not `ok`, or the database does not answer within 2 s |
+| `GET /metrics` | Prometheus exposition; while starting a minimal one (`deed_ready 0`, `deed_starting 1`, `deed_startup_phase`, `deed_build_info`) so the scrape still succeeds |
 | `/debug/pprof/…` | only with `management.pprof: true`; refused on a non-loopback address in production |
 
 Storage health degrades on a writer busy for more than 30 s, a full disk or an I/O error, and recovers on the next

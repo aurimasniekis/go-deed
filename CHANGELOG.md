@@ -14,6 +14,12 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
   database. The public listener answers 503 and the management listener answers `/healthz` (live) and `/readyz`
   (503 `starting: <phase>`) while the start-up integrity check runs (about 3 minutes on 5.3 GB, previously no
   listener at all). The check is unchanged and a corrupt database still stops the process before anything is served.
+- `/metrics` answers 200 while starting (`deed_ready 0`, `deed_starting 1`, `deed_startup_phase`, `deed_build_info`) so a
+  long start records `up=1` and does not fire `DeedDown`; the real registry takes over afterwards. `DeedNotReady`
+  ignores starting instances and a new `DeedStartupStuck` alert fires after 15 minutes (promtool-tested).
+- Docker `HEALTHCHECK --start-period` raised from 20s to 5m to cover the start-up integrity check; the corrupt
+  middle-page start-up path is now tested through `runServe`; a TLS config failure in `Serve` shuts down the
+  start-up servers.
 - Start-up logs the duration of each phase (`startup phase`, `phase`, `event.duration_ms`).
 
 ## [0.7.3] - 2026-12-20

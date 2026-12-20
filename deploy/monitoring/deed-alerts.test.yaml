@@ -32,6 +32,47 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning}
             exp_annotations: {summary: "Deed events are not reaching Pulse", description: "The oldest unpublished outbox event is 16m 40s old."}
+  # A long but normal start (3 min) neither pages DeedDown nor DeedNotReady; a start stuck for over 15 min pages
+  # DeedStartupStuck; a ready-0 instance that is not starting still pages DeedNotReady.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="deed",instance="s1"}'
+        values: '1x30'
+      - series: 'deed_ready{job="deed",instance="s1"}'
+        values: '0x30'
+      - series: 'deed_starting{job="deed",instance="s1"}'
+        values: '1x3 0x27'
+      - series: 'up{job="deed",instance="s2"}'
+        values: '1x30'
+      - series: 'deed_ready{job="deed",instance="s2"}'
+        values: '0x30'
+      - series: 'deed_starting{job="deed",instance="s2"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: DeedNotReady
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: DeedDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: DeedStartupStuck
+        exp_alerts: []
+      # s1 finished starting but stayed not ready: DeedNotReady fires 5 min after deed_starting dropped to 0.
+      - eval_time: 10m
+        alertname: DeedNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, job: deed, instance: s1}
+            exp_annotations: {summary: "Deed reports not ready", description: "/readyz has failed for 5 minutes on s1 (database, keyring or migrations)."}
+      # s2 is still starting after 3 min: no page. After 16 min it is stuck.
+      - eval_time: 14m
+        alertname: DeedStartupStuck
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: DeedStartupStuck
+        exp_alerts:
+          - exp_labels: {severity: critical, job: deed, instance: s2}
+            exp_annotations: {summary: "Deed has been starting for more than 15 minutes", description: "s2 is still in its start-up phase (integrity check, migrations); check the logs."}
   # A gauge at 0 (no backup yet, or a restart before the gauge was restored) must not page.
   - interval: 1m
     input_series:
