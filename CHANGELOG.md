@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
 
 ## [Unreleased]
 
+### Security
+- Go 1.27.5 (was 1.27.3) and golang.org/x/net v0.65.0 (was v0.61.0) for the govulncheck findings GO-2026-6859,
+  GO-2026-6865, GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 (standard library
+  and x/net), plus klauspost/compress v1.21.0 (was v1.20.1) for the finding govulncheck added since.
+
 ## [0.7.2] - 2026-10-29
 
 No schema migration and no re-merge: a dependency update for a security fix.

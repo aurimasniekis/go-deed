@@ -26,7 +26,7 @@ version or reports an API major version it does not know.
 ## Runtime dependencies
 | Component | Supported | Notes |
 |---|---|---|
-| Go toolchain (build) | 1.27.3 | `go.mod` |
+| Go toolchain (build) | 1.27.5 | `go.mod` |
 | Node (build) | 24.x, pnpm 10 | web UI |
 | Pulse | go-pulse pseudo-version pinned in `go.mod` | NATS 2.10+ JetStream |
 | OIDC providers | any OpenID Connect Core 1.0 OP with PKCE S256 | Porch is the primary documented provider |
