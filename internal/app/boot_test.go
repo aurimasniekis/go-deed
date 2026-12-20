@@ -178,3 +178,29 @@ func TestBootstrapHandoffBecomesReady(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// If Serve's TLS configuration fails after the bootstrap servers are up, Serve must shut them down.
+func TestServeTLSFailureShutsBootstrapDown(t *testing.T) {
+	cfg := testConfig(t)
+	log := slog.New(slog.DiscardHandler)
+	b, err := StartBootstrap(t.Context(), cfg, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := Open(t.Context(), cfg, log, Options{OnPhase: b.SetPhase})
+	if err != nil {
+		b.Close(t.Context())
+		t.Fatal(err)
+	}
+	defer a.Close()
+	a.Cfg.HTTP.TLSCertFile = filepath.Join(t.TempDir(), "missing.crt")
+	a.Cfg.HTTP.TLSKeyFile = filepath.Join(t.TempDir(), "missing.key")
+	mgmt := "http://" + b.Listeners.Management.Addr().String()
+	if err := a.Serve(t.Context(), b.Listeners); err == nil {
+		t.Fatal("Serve succeeded with an unreadable TLS certificate")
+	}
+	if resp, err := http.Get(mgmt + "/readyz"); err == nil { //nolint:noctx,gosec // expecting a refused connection
+		resp.Body.Close()
+		t.Fatal("management listener still open after Serve failed")
+	}
+}

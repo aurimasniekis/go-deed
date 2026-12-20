@@ -20,7 +20,9 @@ groups:
           summary: "Deed reports not ready"
           description: "/readyz has failed for 5 minutes on {{ $labels.instance }} (database, keyring or migrations)."
       - alert: DeedStartupStuck
-        expr: deed_starting == 1
+        # max_over_time bridges the stale gaps of a crash loop (each restart drops the series for a scrape or two),
+        # which would otherwise reset the for: timer and hide a process that never finishes starting.
+        expr: max_over_time(deed_starting[2m]) == 1
         for: 15m
         labels: {severity: critical}
         annotations:

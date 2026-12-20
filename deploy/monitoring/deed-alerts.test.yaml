@@ -95,3 +95,66 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical}
             exp_annotations: {summary: "No successful Deed backup for more than 12 hours", description: "Adjust the threshold to twice backup.interval."}
+  # Crash loop during start-up (large corrupt database under restart: unless-stopped): each cycle is 3 min of
+  # starting, then the process exits and the series go stale until the next scrape. DeedDown never sees 2 min of
+  # up==0, DeedNotReady is silenced by deed_starting, so DeedStartupStuck must bridge the gaps and fire.
+  - interval: 15s
+    input_series:
+      - series: 'up{job="deed",instance="c1"}'
+        values: '1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale'
+      - series: 'deed_starting{job="deed",instance="c1"}'
+        values: '1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale 1x11 stale'
+      - series: 'deed_ready{job="deed",instance="c1"}'
+        values: '0x11 stale 0x11 stale 0x11 stale 0x11 stale 0x11 stale 0x11 stale 0x11 stale 0x11 stale 0x11 stale 0x11 stale 0x11 stale 0x11 stale 0x11 stale 0x11 stale'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: DeedStartupStuck
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: DeedStartupStuck
+        exp_alerts:
+          - exp_labels: {severity: critical, job: deed, instance: c1}
+            exp_annotations: {summary: "Deed has been starting for more than 15 minutes", description: "c1 is still in its start-up phase (integrity check, migrations); check the logs."}
+      - eval_time: 20m
+        alertname: DeedNotReady
+        exp_alerts: []
+  # The process dies 2 min into a start: up goes 0 and the start-up series go stale. DeedDown fires.
+  - interval: 15s
+    input_series:
+      - series: 'up{job="deed",instance="d2"}'
+        values: '1x8 0x40'
+      - series: 'deed_starting{job="deed",instance="d2"}'
+        values: '1x8 stale'
+      - series: 'deed_ready{job="deed",instance="d2"}'
+        values: '0x8 stale'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: DeedDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: DeedDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: deed, instance: d2}
+            exp_annotations: {summary: "Deed metrics endpoint is unreachable", description: "d2 has not been scraped for 2 minutes."}
+  # A normal 3 min start then ready pages nothing.
+  - interval: 15s
+    input_series:
+      - series: 'up{job="deed",instance="n1"}'
+        values: '1x80'
+      - series: 'deed_starting{job="deed",instance="n1"}'
+        values: '1x12 0x68'
+      - series: 'deed_ready{job="deed",instance="n1"}'
+        values: '0x12 1x68'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DeedStartupStuck
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: DeedNotReady
+        exp_alerts: []
+      - eval_time: 19m
+        alertname: DeedStartupStuck
+        exp_alerts: []
+      - eval_time: 19m
+        alertname: DeedDown
+        exp_alerts: []

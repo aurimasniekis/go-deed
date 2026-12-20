@@ -16,7 +16,8 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
   listener at all). The check is unchanged and a corrupt database still stops the process before anything is served.
 - `/metrics` answers 200 while starting (`deed_ready 0`, `deed_starting 1`, `deed_startup_phase`, `deed_build_info`) so a
   long start records `up=1` and does not fire `DeedDown`; the real registry takes over afterwards. `DeedNotReady`
-  ignores starting instances and a new `DeedStartupStuck` alert fires after 15 minutes (promtool-tested).
+  ignores starting instances and a new `DeedStartupStuck` alert fires after 15 minutes (promtool-tested), also across a crash loop during start-up (it
+  uses `max_over_time(deed_starting[2m])` so restarts do not reset its `for:` timer).
 - Docker `HEALTHCHECK --start-period` raised from 20s to 5m to cover the start-up integrity check; the corrupt
   middle-page start-up path is now tested through `runServe`; a TLS config failure in `Serve` shuts down the
   start-up servers.

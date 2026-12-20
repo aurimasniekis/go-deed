@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aurimasniekis/go-deed/internal/config"
 	"github.com/aurimasniekis/go-deed/internal/store"
 )
 
@@ -30,11 +29,6 @@ func freeAddr(t *testing.T) string {
 // must return an error and the public listener must answer only 503 for as long as it is up.
 func TestRunServeCorruptMiddlePageNeverServes(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
-	cfg := config.Default()
-	cfg.DataDir = dir
-	cfg.Mode = config.ModeDevelopment
-	cfg.PublicURL = "http://localhost:8080"
-	cfg.Management.Listen = "127.0.0.1:0"
 	s, err := store.Open(t.Context(), store.Options{DataDir: dir})
 	if err != nil {
 		t.Fatal(err)
@@ -113,6 +107,9 @@ func TestRunServeCorruptMiddlePageNeverServes(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	if len(codes) == 0 {
+		t.Fatal("the public listener was never observed answering while starting")
+	}
 	for _, c := range codes {
 		if c != http.StatusServiceUnavailable {
 			t.Fatalf("public listener answered %d while the database was corrupt; only 503 is allowed (all: %v)", c, codes)
