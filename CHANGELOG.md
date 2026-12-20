@@ -5,11 +5,6 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
 
 ## [Unreleased]
 
-### Fixed
-- The change-log prune deletes in batches of 5000 rows, each in its own short write transaction, instead of one
-  transaction for everything older than the retention. Lowering `retention.change_log` on a large database no longer
-  holds the write lock for the whole delete. The number of rows pruned is logged.
-
 ### Security
 - Go 1.27.5 (was 1.27.3) for the standard-library findings GO-2026-6859, GO-2026-7037, GO-2026-7038, GO-2026-7039
   and GO-2026-7049.
@@ -25,6 +20,12 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
 - Backups no longer re-read every stored manifest on each prune and each *Backups* page refresh: manifests are
   immutable, so they are cached by backup id and only new ones are fetched, which stops storage read requests growing
   with the number of stored backups.
+- The change-log prune deletes in batches of 5000 rows, each in its own short write transaction, instead of one
+  transaction for everything older than the retention. Lowering `retention.change_log` on a large database no longer
+  holds the write lock for the whole delete. The number of rows pruned is logged.
+- `deed_backup_last_success_timestamp_seconds` (and the last-run and size backup gauges) read 0 after a restart until
+  the first backup of the new process, so `DeedBackupMissing` fired for up to a backup interval. They are now restored
+  from the backup history at start, and the alert ignores a gauge of 0.
 
 ## [0.7.2] - 2026-10-29
 
