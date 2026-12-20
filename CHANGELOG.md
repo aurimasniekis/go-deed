@@ -5,6 +5,10 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
 
 ## [Unreleased]
 
+### Security
+- SVG icon sanitizer rejects an unclosed or nested `url(` and any value containing a backslash, so an external
+  reference can no longer pass as `fill="url(https://…"`. Low impact: icons are rendered through `<img>`.
+
 ## [0.7.3] - 2026-12-20
 
 No schema migration and no re-merge: backup and prune fixes, and dependency updates for security fixes.

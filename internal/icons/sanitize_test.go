@@ -80,6 +80,43 @@ func TestSanitizeRejects(t *testing.T) {
 	}
 }
 
+func TestSanitizeURLValues(t *testing.T) {
+	cases := []struct {
+		attr, value string
+		keep        bool
+	}{
+		{"fill", "url(#a)", true},
+		{"fill", "URL( #a )", true},
+		{"fill", "url(https://evil.example/p", false},
+		{"fill", "url(//evil.example/x", false},
+		{"fill", "u\\rl(https://evil.example/x)", false},
+		{"fill", "url(#a) url(https://evil.example/x", false},
+		{"fill", "url(url(#a)", false},
+		{"fill", "url(", false},
+		{"fill", "URL(https://evil.example/x)", false},
+		{"fill", "ur\tl(https://evil.example/x)", false},
+		{"mask", "url(https://evil.example/m", false},
+		{"mask", "url(#m)", true},
+		{"stroke", "url(//evil.example/s", false},
+		{"clip-path", "url(https://evil.example/c", false},
+		{"clip-path", "url(#c)", true},
+		{"filter", "url(#f)", false}, // not an allowed attribute, so dropped whatever its value
+	}
+	for _, c := range cases {
+		in := fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg"><path %s="%s" d="M0 0"/></svg>`, c.attr, c.value)
+		out, _, err := Sanitize([]byte(in))
+		if err != nil {
+			t.Fatalf("%s: %v", in, err)
+		}
+		if kept := strings.Contains(string(out), c.attr+"="); kept != c.keep {
+			t.Errorf("%s=%q kept=%v, want %v: %s", c.attr, c.value, kept, c.keep, out)
+		}
+		if problem := activeContent(out); problem != "" {
+			t.Errorf("%s=%q: %s", c.attr, c.value, problem)
+		}
+	}
+}
+
 func FuzzSanitize(f *testing.F) {
 	f.Add(`<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0" fill="url(#a)"/></svg>`)
 	f.Add(`<svg xmlns="http://www.w3.org/2000/svg" onload="x"><script>1</script></svg>`)
