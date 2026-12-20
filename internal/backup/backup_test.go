@@ -143,15 +143,27 @@ func TestBackupRoundTripAndRestore(t *testing.T) {
 func TestRestoreMetricsAfterRestart(t *testing.T) {
 	r := newRig(t, NewMem())
 	ctx := context.Background()
-	gauge := func(m *metrics.Metrics, name string) float64 {
+	// gauge reads a metric by name; with a label name and value pair it picks the series carrying that label.
+	gauge := func(m *metrics.Metrics, name string, label ...string) float64 {
 		t.Helper()
 		mfs, err := m.Registry().Gather()
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, mf := range mfs {
-			if mf.GetName() == name && len(mf.GetMetric()) > 0 {
-				return mf.GetMetric()[0].GetGauge().GetValue()
+			if mf.GetName() != name {
+				continue
+			}
+			for _, mt := range mf.GetMetric() {
+				match := len(label) == 0
+				for _, lp := range mt.GetLabel() {
+					if len(label) == 2 && lp.GetName() == label[0] && lp.GetValue() == label[1] {
+						match = true
+					}
+				}
+				if match {
+					return mt.GetGauge().GetValue()
+				}
 			}
 		}
 		return 0
@@ -186,6 +198,30 @@ func TestRestoreMetricsAfterRestart(t *testing.T) {
 	}
 	if got := gauge(m, "deed_backup_size_bytes"); got != float64(run.SizeBytes) {
 		t.Fatalf("size gauge = %v, want %d", got, run.SizeBytes)
+	}
+
+	// A later failed run becomes the last run, while the last success stays the ok one.
+	r.env.Clock.Advance(time.Hour)
+	errAt := r.env.Clock.Now()
+	if err := r.env.Store.W().Tx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO backup_runs (id, started_at, finished_at, result, trigger, error) VALUES (?, ?, ?, 'error', 'schedule', 'boom')`,
+			"bkp_failed_later", errAt.UnixMicro(), errAt.UnixMicro())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m, svc = fresh()
+	if err := svc.RestoreMetrics(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := gauge(m, "deed_backup_last_run_timestamp_seconds", "result", "error"), float64(errAt.Unix()); got != want {
+		t.Fatalf("last error run gauge = %v, want %v", got, want)
+	}
+	if got, want := gauge(m, "deed_backup_last_run_timestamp_seconds", "result", "ok"), float64(run.FinishedAt.Unix()); got != want {
+		t.Fatalf("last ok run gauge = %v, want %v", got, want)
+	}
+	if got, want := gauge(m, "deed_backup_last_success_timestamp_seconds"), float64(run.FinishedAt.Unix()); got != want {
+		t.Fatalf("last success gauge after a later error = %v, want %v", got, want)
 	}
 }
 
@@ -346,6 +382,107 @@ func TestPruneDropsIncompleteAndOld(t *testing.T) {
 	}
 	if !have[ids[3]] || !have[ids[2]] || have[ids[0]] || have[ids[1]] {
 		t.Fatalf("after prune: %v (ids %v)", have, ids)
+	}
+}
+
+func TestPruneSkipsLockedBackupsAndContinues(t *testing.T) {
+	mem := NewMem()
+	r := newRig(t, mem)
+	mem.Now = r.env.Clock.Now
+	ctx := context.Background()
+	var ids []string
+	for i := 0; i < 4; i++ {
+		run, err := r.svc.Run(ctx, "schedule", audit.System)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, run.ID)
+		r.env.Clock.Advance(25 * time.Hour)
+	}
+	r.svc.o.Retention = Retention{Daily: 1}
+	locked := ids[2]
+	before := 0
+	for _, k := range mem.Keys() {
+		if strings.HasPrefix(k, backupPrefix+locked+"/") {
+			before++
+		}
+	}
+	mem.Fail = func(op, key string) error {
+		if op == "delete" && strings.HasPrefix(key, backupPrefix+locked+"/") {
+			return errors.New("The object is locked by the bucket policy")
+		}
+		return nil
+	}
+	n, err := r.svc.Prune(ctx)
+	if err == nil || !strings.Contains(err.Error(), locked) {
+		t.Fatalf("prune error = %v, want one naming %s", err, locked)
+	}
+	if n != 2 {
+		t.Fatalf("deleted %d backups, want 2", n)
+	}
+	after := 0
+	for _, k := range mem.Keys() {
+		for _, gone := range ids[:2] {
+			if strings.HasPrefix(k, backupPrefix+gone+"/") {
+				t.Fatalf("%s survived prune", k)
+			}
+		}
+		if strings.HasPrefix(k, backupPrefix+locked+"/") {
+			after++
+		}
+	}
+	// The manifest goes first and failed, so the locked backup keeps every object and stays complete.
+	if after != before {
+		t.Fatalf("locked backup has %d objects, want %d", after, before)
+	}
+	rs, _ := List(ctx, mem)
+	if len(rs) != 2 || !rs[1].Complete {
+		t.Fatalf("remaining backups: %+v", rs)
+	}
+}
+
+func TestPruneReadsEachManifestOnce(t *testing.T) {
+	mem := NewMem()
+	r := newRig(t, mem)
+	mem.Now = r.env.Clock.Now
+	ctx := context.Background()
+	gets := 0
+	mem.Fail = func(op, key string) error {
+		if op == "get" && strings.HasSuffix(key, "/"+manifestName) {
+			gets++
+		}
+		return nil
+	}
+	// Run prunes after each backup, so this already exercises the steady state: one read per new manifest.
+	for i := 0; i < 3; i++ {
+		if _, err := r.svc.Run(ctx, "schedule", audit.System); err != nil {
+			t.Fatal(err)
+		}
+		r.env.Clock.Advance(time.Hour)
+	}
+	if gets != 3 {
+		t.Fatalf("three runs read %d manifests, want 3", gets)
+	}
+	if _, err := r.svc.Prune(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if gets != 3 {
+		t.Fatalf("second prune read manifests again: %d gets", gets)
+	}
+	run, err := r.svc.Run(ctx, "schedule", audit.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gets != 4 {
+		t.Fatalf("fourth run: %d reads in total, want 4", gets)
+	}
+	gets = 0
+	rs, err := r.svc.ListVerified(ctx, r.verify)
+	if err != nil || len(rs) == 0 || !rs[0].Verified || rs[0].ID != run.ID {
+		t.Fatalf("list: %v (%d backups)", err, len(rs))
+	}
+	if gets != 0 {
+		t.Fatalf("listing re-read %d cached manifests", gets)
 	}
 }
 

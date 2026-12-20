@@ -76,7 +76,9 @@ func (a *App) initBackups(ctx context.Context) error {
 	}
 	a.apiExt = append(a.apiExt, (&backup.API{Service: a.Backups, Enabled: cfg.Enabled}).Register)
 	if err := a.Backups.RestoreMetrics(ctx); err != nil {
-		return err
+		// The gauges then read 0 until this process's first backup; that is not worth refusing to start for.
+		a.Log.Warn("cannot restore backup metrics; they read 0 until the first backup of this process",
+			"event.action", "backup.metrics_restore", "event.outcome", "failure", "error.message", err.Error())
 	}
 	if err := a.recordRestore(ctx); err != nil {
 		return err
