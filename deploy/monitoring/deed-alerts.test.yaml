@@ -32,10 +32,19 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning}
             exp_annotations: {summary: "Deed events are not reaching Pulse", description: "The oldest unpublished outbox event is 16m 40s old."}
+  # A gauge at 0 (no backup yet, or a restart before the gauge was restored) must not page.
   - interval: 1m
     input_series:
       - series: 'deed_backup_last_success_timestamp_seconds'
-        values: '0x900'
+        values: '0x1000'
+    alert_rule_test:
+      - eval_time: 14h
+        alertname: DeedBackupMissing
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'deed_backup_last_success_timestamp_seconds'
+        values: '1x900'
     alert_rule_test:
       - eval_time: 6h
         alertname: DeedBackupMissing

@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
 
 ## [Unreleased]
 
+### Fixed
+- `deed_backup_last_success_timestamp_seconds` (and the last-run and size backup gauges) read 0 after a restart until
+  the first backup of the new process, so `DeedBackupMissing` fired for up to a backup interval. They are now restored
+  from the backup history at start, and the alert ignores a gauge of 0.
+
 ## [0.7.2] - 2026-10-29
 
 No schema migration and no re-merge: a dependency update for a security fix.

@@ -18,6 +18,7 @@ import (
 
 	"github.com/aurimasniekis/go-deed/internal/audit"
 	"github.com/aurimasniekis/go-deed/internal/catalog"
+	"github.com/aurimasniekis/go-deed/internal/obs/metrics"
 	"github.com/aurimasniekis/go-deed/internal/store"
 	"github.com/aurimasniekis/go-deed/internal/testenv"
 )
@@ -136,6 +137,55 @@ func TestBackupRoundTripAndRestore(t *testing.T) {
 	}
 	if _, err := Restore(ctx, f, RestoreOptions{DataDir: t.TempDir(), KEKFile: kekOut, Now: time.Now()}); err == nil {
 		t.Fatal("restore overwrote a different KEK")
+	}
+}
+
+func TestRestoreMetricsAfterRestart(t *testing.T) {
+	r := newRig(t, NewMem())
+	ctx := context.Background()
+	gauge := func(m *metrics.Metrics, name string) float64 {
+		t.Helper()
+		mfs, err := m.Registry().Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, mf := range mfs {
+			if mf.GetName() == name && len(mf.GetMetric()) > 0 {
+				return mf.GetMetric()[0].GetGauge().GetValue()
+			}
+		}
+		return 0
+	}
+	fresh := func() (*metrics.Metrics, *Service) {
+		m := metrics.New()
+		o := r.svc.o
+		o.Metrics = m
+		return m, New(o)
+	}
+
+	// No history: gauges stay 0.
+	m, svc := fresh()
+	if err := svc.RestoreMetrics(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := gauge(m, "deed_backup_last_success_timestamp_seconds"); got != 0 {
+		t.Fatalf("empty history: gauge = %v", got)
+	}
+
+	run, err := r.svc.Run(ctx, "manual", audit.System)
+	if err != nil || run.Result != "ok" || run.FinishedAt == nil {
+		t.Fatalf("run = %+v, %v", run, err)
+	}
+	// A restarted process (fresh metrics) reads the last successful backup, not 0.
+	m, svc = fresh()
+	if err := svc.RestoreMetrics(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := gauge(m, "deed_backup_last_success_timestamp_seconds"), float64(run.FinishedAt.Unix()); got != want {
+		t.Fatalf("last success gauge = %v, want %v", got, want)
+	}
+	if got := gauge(m, "deed_backup_size_bytes"); got != float64(run.SizeBytes) {
+		t.Fatalf("size gauge = %v, want %d", got, run.SizeBytes)
 	}
 }
 

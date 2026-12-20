@@ -156,6 +156,43 @@ func New(o Options) *Service {
 	return &Service{o: o}
 }
 
+// RestoreMetrics seeds the backup gauges from backup_runs, so after a restart they show the last real backup instead of 0
+// until this process completes one.
+func (s *Service) RestoreMetrics(ctx context.Context) error {
+	if s.o.Metrics == nil {
+		return nil
+	}
+	d := s.o.Store.R()
+	var okAt, size sql.NullInt64
+	if err := d.QueryRowContext(ctx, `SELECT finished_at, size_bytes FROM backup_runs WHERE result = 'ok' AND finished_at IS NOT NULL
+		ORDER BY finished_at DESC LIMIT 1`).Scan(&okAt, &size); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	rows, err := d.QueryContext(ctx, `SELECT result, MAX(finished_at) FROM backup_runs WHERE result IN ('ok', 'error') AND finished_at IS NOT NULL GROUP BY result`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	last := map[string]time.Time{}
+	for rows.Next() {
+		var result string
+		var at int64
+		if err := rows.Scan(&result, &at); err != nil {
+			return err
+		}
+		last[result] = clock.FromMicros(at)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var okTime time.Time
+	if okAt.Valid {
+		okTime = clock.FromMicros(okAt.Int64)
+	}
+	s.o.Metrics.RestoreBackup(okTime, size.Int64, last)
+	return nil
+}
+
 // Busy reports whether a backup is running.
 func (s *Service) Busy() bool { return s.running.Load() }
 

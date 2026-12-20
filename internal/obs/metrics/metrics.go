@@ -464,6 +464,22 @@ func (m *Metrics) BackupRun(result string, at time.Time, d time.Duration, size i
 	}
 }
 
+// RestoreBackup seeds the backup gauges from persisted history after a restart, so they do not read 0 until the first
+// backup of this process. okAt is the last successful run (zero: none) and size its ciphertext size; lastRun maps a
+// result to the time of its last run. The run counters and the duration histogram are left alone.
+func (m *Metrics) RestoreBackup(okAt time.Time, size int64, lastRun map[string]time.Time) {
+	if m == nil {
+		return
+	}
+	if !okAt.IsZero() {
+		m.backupLast.Set(float64(okAt.Unix()))
+		m.backupBytes.Set(float64(size))
+	}
+	for result, at := range lastRun {
+		m.backupLastRun.WithLabelValues(result).Set(float64(at.Unix()))
+	}
+}
+
 // SetCatalog exports catalog sizes.
 func (m *Metrics) SetCatalog(builtin, custom, relations int64) {
 	if m == nil {

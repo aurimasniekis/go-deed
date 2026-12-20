@@ -75,7 +75,7 @@ groups:
         annotations:
           summary: "Telemetry integration {{ $labels.integration }} ({{ $labels.adapter }}) failed its last test"
       - alert: DeedBackupMissing
-        expr: time() - deed_backup_last_success_timestamp_seconds > 2 * 6 * 3600
+        expr: time() - deed_backup_last_success_timestamp_seconds > 2 * 6 * 3600 and deed_backup_last_success_timestamp_seconds > 0
         for: 10m
         labels: {severity: critical}
         annotations:

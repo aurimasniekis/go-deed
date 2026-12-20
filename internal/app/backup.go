@@ -75,6 +75,9 @@ func (a *App) initBackups(ctx context.Context) error {
 		return err
 	}
 	a.apiExt = append(a.apiExt, (&backup.API{Service: a.Backups, Enabled: cfg.Enabled}).Register)
+	if err := a.Backups.RestoreMetrics(ctx); err != nil {
+		return err
+	}
 	if err := a.recordRestore(ctx); err != nil {
 		return err
 	}
