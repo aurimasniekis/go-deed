@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 func TestSanitizeKeepsGeometry(t *testing.T) {
@@ -97,9 +99,35 @@ func FuzzSanitize(f *testing.F) {
 	})
 }
 
+// deniedElements is the test's own list of active or external-content elements. It is deliberately independent of
+// sanitize.go, so a sanitizer change that starts emitting one of these fails the fuzz oracle.
+var deniedElements = map[string]bool{
+	"script": true, "foreignobject": true, "style": true, "a": true, "image": true, "iframe": true,
+	"animate": true, "animatemotion": true, "animatetransform": true, "set": true, "handler": true, "listener": true,
+}
+
+const svgNS = "http://www.w3.org/2000/svg"
+
+var (
+	localFragment = regexp.MustCompile(`^#[A-Za-z][A-Za-z0-9_.:-]*$`)
+	cssURL        = regexp.MustCompile(`(?i)url\(([^)]*)\)`)
+)
+
+// stripSpace removes whitespace and control characters, so that obfuscations such as "java\tscript:" are seen as
+// the scheme they spell.
+func stripSpace(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 // activeContent reports the first active-content problem in a sanitized SVG: an element outside the output
-// vocabulary, an event-handler attribute (any name starting with "on"), or a script or data URL in an attribute
-// value. It walks the parsed markup, so text content such as "0 on" is never mistaken for an attribute.
+// vocabulary or on the denylist, an event-handler attribute (any name starting with "on", case-insensitive), a
+// style attribute, an href that is not a local fragment, or a url(...) that is not a local fragment. It walks the
+// parsed markup, so text content such as "0 on" is never mistaken for an attribute.
 func activeContent(out []byte) string {
 	dec := xml.NewDecoder(bytes.NewReader(out))
 	dec.Strict = true
@@ -115,15 +143,41 @@ func activeContent(out []byte) string {
 		if !ok {
 			continue
 		}
-		if !allowedElements[se.Name.Local] {
-			return fmt.Sprintf("element <%s>", se.Name.Local)
+		name := se.Name.Local
+		if se.Name.Space != "" && se.Name.Space != svgNS {
+			return fmt.Sprintf("element <%s> in namespace %s", name, se.Name.Space)
+		}
+		if deniedElements[strings.ToLower(name)] {
+			return fmt.Sprintf("denied element <%s>", name)
+		}
+		if !allowedElements[name] {
+			return fmt.Sprintf("element <%s>", name)
 		}
 		for _, a := range se.Attr {
-			if strings.HasPrefix(strings.ToLower(a.Name.Local), "on") {
-				return fmt.Sprintf("event attribute %s on <%s>", a.Name.Local, se.Name.Local)
+			an := strings.ToLower(a.Name.Local)
+			if strings.HasPrefix(an, "on") {
+				return fmt.Sprintf("event attribute %s on <%s>", a.Name.Local, name)
 			}
-			if v := strings.ToLower(a.Value); strings.Contains(v, "javascript:") || strings.Contains(v, "data:") {
-				return fmt.Sprintf("script or data URL in %s on <%s>", a.Name.Local, se.Name.Local)
+			if an == "style" {
+				return fmt.Sprintf("style attribute on <%s>", name)
+			}
+			v := stripSpace(a.Value)
+			if an == "href" && !localFragment.MatchString(v) {
+				return fmt.Sprintf("non-local href %q on <%s>", a.Value, name)
+			}
+			if lv := strings.ToLower(v); strings.Contains(lv, "javascript:") || strings.Contains(lv, "data:") {
+				return fmt.Sprintf("script or data URL in %s on <%s>", a.Name.Local, name)
+			}
+			if strings.Contains(strings.ToLower(v), "url(") {
+				matches := cssURL.FindAllStringSubmatch(v, -1)
+				if len(matches) != strings.Count(strings.ToLower(v), "url(") {
+					return fmt.Sprintf("malformed url() in %s on <%s>", a.Name.Local, name)
+				}
+				for _, m := range matches {
+					if !localFragment.MatchString(strings.Trim(m[1], `'"`)) {
+						return fmt.Sprintf("non-local url() in %s on <%s>", a.Name.Local, name)
+					}
+				}
 			}
 		}
 	}
