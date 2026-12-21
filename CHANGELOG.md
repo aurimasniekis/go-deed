@@ -5,6 +5,10 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-21
+
+No schema migration and no re-merge: backup prune treats object-lock refusals as deferred instead of a failure.
+
 ### Fixed
 - Backup prune treats an object-lock refusal (S3/R2 `AccessDenied` "locked by the bucket policy", `ObjectLocked`, or
   an `InvalidRequest` about retention) as *deferred*: it logs at Info with the backup id, no longer returns an error and
@@ -295,7 +299,8 @@ First release. It has not been externally reviewed; see [SECURITY.md](SECURITY.m
 - Go SDK (`pkg/deedclient`), `deed-agent` (Docker), synthetic demo seed.
 - Deployment assets (distroless image, compose, systemd), Grafana dashboard and alert rules, Cloudflare guide.
 
-[Unreleased]: https://github.com/aurimasniekis/go-deed/compare/v0.7.4...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-deed/compare/v0.7.5...HEAD
+[0.7.5]: https://github.com/aurimasniekis/go-deed/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/aurimasniekis/go-deed/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/aurimasniekis/go-deed/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/aurimasniekis/go-deed/compare/v0.7.1...v0.7.2
