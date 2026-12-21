@@ -85,6 +85,7 @@ type Metrics struct {
 	backupRuns     *prometheus.CounterVec
 	backupDuration prometheus.Histogram
 	backupBytes    prometheus.Gauge
+	backupDeferred prometheus.Gauge
 
 	catalogEntities  *prometheus.GaugeVec
 	catalogRelations prometheus.Gauge
@@ -168,6 +169,8 @@ func New() *Metrics {
 	m.backupBytes = prometheus.NewGauge(prometheus.GaugeOpts{Namespace: ns, Subsystem: "backup", Name: "size_bytes",
 		Help: "Ciphertext size of the last successful backup."})
 
+	m.backupDeferred = prometheus.NewGauge(prometheus.GaugeOpts{Namespace: ns, Subsystem: "backup", Name: "prune_deferred",
+		Help: "Backups the last prune could not delete because an object lock still holds them."})
 	m.catalogEntities = g("catalog", "entities", "Live entities by kind group (builtin, custom).", "group")
 	m.catalogRelations = prometheus.NewGauge(prometheus.GaugeOpts{Namespace: ns, Subsystem: "catalog", Name: "relations", Help: "Live relations."})
 
@@ -182,7 +185,7 @@ func New() *Metrics {
 		m.sourceLastOK, m.sourceFreshness, m.sourceRuns, m.jobRuns, m.outboxQueue, m.outboxPub, m.outboxOldest,
 		m.pulseConsume, m.pulseTail, m.pulseConn, m.telemetryQueries, m.telemetryDur, m.telemetryUp, m.cache,
 		m.liveClients, m.liveDropped, m.liveEvents, m.findingsOpen, m.alertsFiring, m.alertTrans,
-		m.backupLast, m.backupLastRun, m.backupRuns, m.backupDuration, m.backupBytes,
+		m.backupLast, m.backupLastRun, m.backupRuns, m.backupDuration, m.backupBytes, m.backupDeferred,
 		m.catalogEntities, m.catalogRelations, m.ready, m.buildInfo, m.starting)
 	return m
 }
@@ -464,6 +467,13 @@ func (m *Metrics) BackupRun(result string, at time.Time, d time.Duration, size i
 		m.backupLast.Set(float64(at.Unix()))
 		m.backupDuration.Observe(d.Seconds())
 		m.backupBytes.Set(float64(size))
+	}
+}
+
+// BackupPruneDeferred records how many backups the last prune left in place because an object lock held them.
+func (m *Metrics) BackupPruneDeferred(n int) {
+	if m != nil {
+		m.backupDeferred.Set(float64(n))
 	}
 }
 

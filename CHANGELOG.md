@@ -5,6 +5,13 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
 
 ## [Unreleased]
 
+### Fixed
+- Backup prune treats an object-lock refusal (S3/R2 `AccessDenied` "locked by the bucket policy", `ObjectLocked`, or
+  an `InvalidRequest` about retention) as *deferred*: it logs at Info with the backup id, no longer returns an error and
+  no longer produces the `backup prune failed; the backup itself succeeded` warning that alerts key on. New gauge
+  `deed_backup_prune_deferred` and a one-line `backup prune finished` summary (deleted, deferred, failed). Other delete
+  errors are still reported as before.
+
 ## [0.7.4] - 2026-12-20
 
 No schema migration and no re-merge: observed change-log coalescing, a restart that stays reachable while the start-up check runs, and an icon sanitizer fix.

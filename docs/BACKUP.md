@@ -47,7 +47,15 @@ lists incomplete uploads only for an exact object name); backups without a manif
        secret_access_key_file: /run/credentials/deed/s3-secret
    ```
    Give the S3 credential **write-only plus list/get** on the prefix where possible, and enable object lock /
-   versioning on the bucket so a compromised server cannot erase history (pruning then fails loudly instead).
+   versioning on the bucket so a compromised server cannot erase history.
+
+   **Object lock and pruning.** With a lock (say 7 days) retention routinely selects backups that are still locked:
+   extra same-day backups, or backups dropped as soon as a newer one supersedes them. The store refuses those
+   deletes (R2/S3: `AccessDenied` "locked by the bucket policy", `ObjectLocked`, or an `InvalidRequest` about
+   retention). Deed treats such a refusal as *deferred*, not as a failure: it logs `backup prune: backup is still
+   under object lock; deferring its deletion` at Info with the backup id, leaves the backup untouched (its manifest
+   is the first object it tries, so it stays complete) and retries on the next prune once the lock has expired.
+   Any other delete error (credentials, network, other codes) still logs `backup prune failed` at Warn.
 3. Record the verification key next to the identity:
    ```sh
    curl -s -H "Authorization: Bearer $DEED_TOKEN" https://deed.example.com/api/v1/backups | jq -r .verify_key
@@ -79,7 +87,8 @@ lost, but do not count on it.
   newest of each of the last `keep_daily` days, `keep_weekly` ISO weeks and `keep_monthly` months. Manifests this
   installation did not sign are ignored (never counted, never deleted).
 - Metrics: `deed_backup_runs_total{result}`, `deed_backup_last_success_timestamp_seconds`,
-  `deed_backup_duration_seconds`, `deed_backup_size_bytes`. A `backup_stale` finding opens when no backup succeeded
+  `deed_backup_duration_seconds`, `deed_backup_size_bytes`, `deed_backup_prune_deferred` (backups the last prune
+  left in place because an object lock still held them; informational, do not alert on it). A `backup_stale` finding opens when no backup succeeded
   for two intervals.
 - `deed backup list -verify-key …` shows stored backups; `deed backup verify -id latest -identity … -verify-key …`
   downloads, decrypts and checks a backup (hashes, sizes, integrity check, row counts) **without** restoring — run
