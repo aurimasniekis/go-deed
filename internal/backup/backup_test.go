@@ -21,6 +21,7 @@ import (
 	"github.com/aurimasniekis/go-deed/internal/obs/metrics"
 	"github.com/aurimasniekis/go-deed/internal/store"
 	"github.com/aurimasniekis/go-deed/internal/testenv"
+	"github.com/minio/minio-go/v7"
 )
 
 type rig struct {
@@ -385,7 +386,33 @@ func TestPruneDropsIncompleteAndOld(t *testing.T) {
 	}
 }
 
-func TestPruneSkipsLockedBackupsAndContinues(t *testing.T) {
+// r2LockError is the refusal R2 returns for deleting an object that is still under its bucket lock.
+func r2LockError() error {
+	return minio.ErrorResponse{Code: "AccessDenied", Message: "The object is locked by the bucket policy.", StatusCode: 403}
+}
+
+func TestIsLockRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{r2LockError(), true},
+		{fmt.Errorf("delete k: %w", r2LockError()), true},
+		{minio.ErrorResponse{Code: "ObjectLocked", Message: "Object is WORM protected"}, true},
+		{minio.ErrorResponse{Code: "InvalidRequest", Message: "Object's retention period has not expired"}, true},
+		{minio.ErrorResponse{Code: "AccessDenied", Message: "Access Denied."}, false},
+		{minio.ErrorResponse{Code: "InvalidAccessKeyId", Message: "The access key ID does not exist"}, false},
+		{errors.New("The object is locked by the bucket policy"), false},
+		{errors.New("connection reset by peer"), false},
+		{nil, false},
+	} {
+		if got := isLockRefusal(tc.err); got != tc.want {
+			t.Errorf("isLockRefusal(%v) = %v, want %v", tc.err, got, tc.want)
+		}
+	}
+}
+
+func TestPruneDefersLockedBackupsAndContinues(t *testing.T) {
 	mem := NewMem()
 	r := newRig(t, mem)
 	mem.Now = r.env.Clock.Now
@@ -409,13 +436,18 @@ func TestPruneSkipsLockedBackupsAndContinues(t *testing.T) {
 	}
 	mem.Fail = func(op, key string) error {
 		if op == "delete" && strings.HasPrefix(key, backupPrefix+locked+"/") {
-			return errors.New("The object is locked by the bucket policy")
+			return r2LockError()
 		}
 		return nil
 	}
+	m := metrics.New()
+	r.svc.o.Metrics = m
 	n, err := r.svc.Prune(ctx)
-	if err == nil || !strings.Contains(err.Error(), locked) {
-		t.Fatalf("prune error = %v, want one naming %s", err, locked)
+	if err != nil {
+		t.Fatalf("prune error = %v, want nil: a lock refusal is deferred, not a failure", err)
+	}
+	if got := deferredGauge(t, m); got != 1 {
+		t.Fatalf("deferred gauge = %v, want 1", got)
 	}
 	if n != 2 {
 		t.Fatalf("deleted %d backups, want 2", n)
@@ -438,6 +470,57 @@ func TestPruneSkipsLockedBackupsAndContinues(t *testing.T) {
 	rs, _ := List(ctx, mem)
 	if len(rs) != 2 || !rs[1].Complete {
 		t.Fatalf("remaining backups: %+v", rs)
+	}
+}
+
+func deferredGauge(t *testing.T, m *metrics.Metrics) float64 {
+	t.Helper()
+	mfs, err := m.Registry().Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mf := range mfs {
+		if mf.GetName() == "deed_backup_prune_deferred" {
+			return mf.GetMetric()[0].GetGauge().GetValue()
+		}
+	}
+	t.Fatal("deed_backup_prune_deferred not registered")
+	return 0
+}
+
+func TestPruneReportsRealDeleteFailures(t *testing.T) {
+	mem := NewMem()
+	r := newRig(t, mem)
+	mem.Now = r.env.Clock.Now
+	ctx := context.Background()
+	var ids []string
+	for i := 0; i < 3; i++ {
+		run, err := r.svc.Run(ctx, "schedule", audit.System)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, run.ID)
+		r.env.Clock.Advance(25 * time.Hour)
+	}
+	r.svc.o.Retention = Retention{Daily: 1}
+	bad := ids[1]
+	mem.Fail = func(op, key string) error {
+		if op == "delete" && strings.HasPrefix(key, backupPrefix+bad+"/") {
+			return minio.ErrorResponse{Code: "AccessDenied", Message: "Access Denied.", StatusCode: 403}
+		}
+		return nil
+	}
+	m := metrics.New()
+	r.svc.o.Metrics = m
+	n, err := r.svc.Prune(ctx)
+	if err == nil || !strings.Contains(err.Error(), bad) {
+		t.Fatalf("prune error = %v, want one naming %s", err, bad)
+	}
+	if n != 1 {
+		t.Fatalf("deleted %d backups, want 1", n)
+	}
+	if got := deferredGauge(t, m); got != 0 {
+		t.Fatalf("deferred gauge = %v, want 0", got)
 	}
 }
 

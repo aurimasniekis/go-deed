@@ -29,6 +29,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/minio/minio-go/v7"
+
 	"filippo.io/age"
 
 	"github.com/aurimasniekis/go-deed/internal/audit"
@@ -644,11 +646,17 @@ func (s *Service) Prune(ctx context.Context) (int, error) {
 			drop = append(drop, complete[i])
 		}
 	}
-	n := 0
+	n, deferred := 0, 0
 	var failed []error
-	// A backup that cannot be deleted (an object lock still holds it, say) is logged and skipped so older ones that
-	// can be deleted are still reached.
+	// A backup that cannot be deleted is logged and skipped so older ones that can be deleted are still reached. An
+	// object-lock refusal is expected (retention outpaces the lock) and only deferred to a later prune; anything else
+	// is a failure the caller reports.
 	fail := func(id string, err error) {
+		if isLockRefusal(err) {
+			deferred++
+			s.o.Log.Info("backup prune: backup is still under object lock; deferring its deletion", "backup.id", id, "error.message", err.Error())
+			return
+		}
 		s.o.Log.Warn("backup prune: cannot delete backup; skipping it", "backup.id", id, "error.message", err.Error())
 		failed = append(failed, fmt.Errorf("backup %s: %w", id, err))
 	}
@@ -693,7 +701,31 @@ drop:
 			}
 		}
 	}
+	s.o.Metrics.BackupPruneDeferred(deferred)
+	if n > 0 || deferred > 0 || len(failed) > 0 {
+		s.o.Log.Info("backup prune finished", "deleted", n, "deferred", deferred, "failed", len(failed))
+	}
 	return n, errors.Join(failed...)
+}
+
+// isLockRefusal reports whether err is the object store refusing a delete because retention or a legal hold still
+// protects the object: S3 ObjectLocked, AccessDenied naming the bucket policy lock (R2: "The object is locked by the
+// bucket policy"), or InvalidRequest naming retention.
+func isLockRefusal(err error) bool {
+	var resp minio.ErrorResponse
+	if !errors.As(err, &resp) {
+		return false
+	}
+	msg := strings.ToLower(resp.Message)
+	switch resp.Code {
+	case "ObjectLocked":
+		return true
+	case "AccessDenied":
+		return strings.Contains(msg, "locked by the bucket policy") || strings.Contains(msg, "object lock")
+	case "InvalidRequest":
+		return strings.Contains(msg, "retention") || strings.Contains(msg, "object lock") || strings.Contains(msg, "locked")
+	}
+	return false
 }
 
 // unfinishedRuns lists backup runs of the last 30 days that did not succeed (failed, or interrupted while running).
