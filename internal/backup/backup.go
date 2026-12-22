@@ -711,7 +711,8 @@ drop:
 // isLockRefusal reports whether err is the object store refusing a delete because retention, a bucket lock rule or a
 // legal hold still protects the object. Stores disagree on the code (S3: ObjectLocked, or InvalidRequest naming
 // retention; R2: ObjectLockedByBucketPolicy, "The object is locked by the bucket policy"), so a message that names the
-// lock counts under any code. A credential refusal ("Access Denied.") names none and stays a failure.
+// lock counts under any code. "retention" alone counts only under InvalidRequest: a permission refusal can quote it in
+// a resource name. A credential refusal ("Access Denied.") names no lock and stays a failure.
 func isLockRefusal(err error) bool {
 	resp, ok := errorResponse(err)
 	if !ok {
@@ -722,12 +723,12 @@ func isLockRefusal(err error) bool {
 		return true
 	}
 	msg := strings.ToLower(resp.Message)
-	for _, s := range []string{"locked by the bucket policy", "bucket lock", "object lock", "retention"} {
+	for _, s := range []string{"locked by the bucket policy", "bucket lock", "object lock"} {
 		if strings.Contains(msg, s) {
 			return true
 		}
 	}
-	return resp.Code == "InvalidRequest" && strings.Contains(msg, "locked")
+	return resp.Code == "InvalidRequest" && (strings.Contains(msg, "retention") || strings.Contains(msg, "locked"))
 }
 
 // errorResponse returns the S3 error answer in err's chain, held by value (as minio-go returns it) or by pointer.
