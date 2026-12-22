@@ -51,11 +51,12 @@ lists incomplete uploads only for an exact object name); backups without a manif
 
    **Object lock and pruning.** With a lock (say 7 days) retention routinely selects backups that are still locked:
    extra same-day backups, or backups dropped as soon as a newer one supersedes them. The store refuses those
-   deletes (R2/S3: `AccessDenied` "locked by the bucket policy", `ObjectLocked`, or an `InvalidRequest` about
-   retention). Deed treats such a refusal as *deferred*, not as a failure: it logs `backup prune: backup is still
+   deletes (R2: `ObjectLockedByBucketPolicy`; S3: `ObjectLocked`, or an `InvalidRequest` about retention; any code
+   whose message names the lock or retention counts). Deed treats such a refusal as *deferred*, not as a failure: it logs `backup prune: backup is still
    under object lock; deferring its deletion` at Info with the backup id, leaves the backup untouched (its manifest
    is the first object it tries, so it stays complete) and retries on the next prune once the lock has expired.
-   Any other delete error (credentials, network, other codes) still logs `backup prune failed` at Warn.
+   Any other delete error (credentials, network, other codes) still logs `backup prune failed` at Warn. Both lines
+   carry the store's `error.code`.
 3. Record the verification key next to the identity:
    ```sh
    curl -s -H "Authorization: Bearer $DEED_TOKEN" https://deed.example.com/api/v1/backups | jq -r .verify_key

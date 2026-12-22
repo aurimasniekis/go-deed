@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
 
 ## [Unreleased]
 
+### Fixed
+- Backup prune now defers R2 bucket-lock refusals, which 0.7.5 still reported as failures: the lock is recognised by
+  the `ObjectLockedByBucketPolicy` code or by a message naming it, under any error code. A credential `Access Denied.`
+  is still a failure. The prune log lines carry `error.code`, and the delete error no longer says "(object lock?)".
+
 ## [0.7.5] - 2026-12-21
 
 No schema migration and no re-merge: backup prune treats object-lock refusals as deferred instead of a failure.
