@@ -651,12 +651,13 @@ func (s *Service) Prune(ctx context.Context) (int, error) {
 	// object-lock refusal is expected (retention outpaces the lock) and only deferred to a later prune; anything else
 	// is a failure the caller reports.
 	fail := func(id string, err error) {
+		resp, _ := errorResponse(err) // the zero code when the store sent no error answer
 		if isLockRefusal(err) {
 			deferred++
-			s.o.Log.Info("backup prune: backup is still under object lock; deferring its deletion", "backup.id", id, "error.message", err.Error())
+			s.o.Log.Info("backup prune: backup is still under object lock; deferring its deletion", "backup.id", id, "error.code", resp.Code, "error.message", err.Error())
 			return
 		}
-		s.o.Log.Warn("backup prune: cannot delete backup; skipping it", "backup.id", id, "error.message", err.Error())
+		s.o.Log.Warn("backup prune: cannot delete backup; skipping it", "backup.id", id, "error.code", resp.Code, "error.message", err.Error())
 		failed = append(failed, fmt.Errorf("backup %s: %w", id, err))
 	}
 drop:
@@ -680,7 +681,7 @@ drop:
 		for _, o := range objs {
 			if err := s.o.Objects.Delete(ctx, o.Key); err != nil {
 				// The manifest sorts first, so when it fails nothing else of this backup has been touched.
-				fail(r.ID, fmt.Errorf("delete %s (object lock?): %w", o.Key, err))
+				fail(r.ID, fmt.Errorf("delete %s: %w", o.Key, err))
 				continue drop
 			}
 		}
@@ -707,24 +708,40 @@ drop:
 	return n, errors.Join(failed...)
 }
 
-// isLockRefusal reports whether err is the object store refusing a delete because retention or a legal hold still
-// protects the object: S3 ObjectLocked, AccessDenied naming the bucket policy lock (R2: "The object is locked by the
-// bucket policy"), or InvalidRequest naming retention.
+// isLockRefusal reports whether err is the object store refusing a delete because retention, a bucket lock rule or a
+// legal hold still protects the object. Stores disagree on the code (S3: ObjectLocked, or InvalidRequest naming
+// retention; R2: ObjectLockedByBucketPolicy, "The object is locked by the bucket policy"), so a message that names the
+// lock counts under any code. "retention" alone counts only under InvalidRequest: a permission refusal can quote it in
+// a resource name. A credential refusal ("Access Denied.") names no lock and stays a failure.
 func isLockRefusal(err error) bool {
-	var resp minio.ErrorResponse
-	if !errors.As(err, &resp) {
+	resp, ok := errorResponse(err)
+	if !ok {
 		return false
 	}
-	msg := strings.ToLower(resp.Message)
 	switch resp.Code {
-	case "ObjectLocked":
+	case "ObjectLocked", "ObjectLockedByBucketPolicy":
 		return true
-	case "AccessDenied":
-		return strings.Contains(msg, "locked by the bucket policy") || strings.Contains(msg, "object lock")
-	case "InvalidRequest":
-		return strings.Contains(msg, "retention") || strings.Contains(msg, "object lock") || strings.Contains(msg, "locked")
 	}
-	return false
+	msg := strings.ToLower(resp.Message)
+	for _, s := range []string{"locked by the bucket policy", "bucket lock", "object lock"} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return resp.Code == "InvalidRequest" && (strings.Contains(msg, "retention") || strings.Contains(msg, "locked"))
+}
+
+// errorResponse returns the S3 error answer in err's chain, held by value (as minio-go returns it) or by pointer.
+func errorResponse(err error) (minio.ErrorResponse, bool) {
+	var v minio.ErrorResponse
+	if errors.As(err, &v) {
+		return v, true
+	}
+	var p *minio.ErrorResponse
+	if errors.As(err, &p) && p != nil {
+		return *p, true
+	}
+	return minio.ErrorResponse{}, false
 }
 
 // unfinishedRuns lists backup runs of the last 30 days that did not succeed (failed, or interrupted while running).

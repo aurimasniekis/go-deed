@@ -1,10 +1,14 @@
 package backup
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -388,7 +392,7 @@ func TestPruneDropsIncompleteAndOld(t *testing.T) {
 
 // r2LockError is the refusal R2 returns for deleting an object that is still under its bucket lock.
 func r2LockError() error {
-	return minio.ErrorResponse{Code: "AccessDenied", Message: "The object is locked by the bucket policy.", StatusCode: 403}
+	return minio.ErrorResponse{Code: "ObjectLockedByBucketPolicy", Message: "The object is locked by the bucket policy.", StatusCode: 409}
 }
 
 func TestIsLockRefusal(t *testing.T) {
@@ -398,9 +402,20 @@ func TestIsLockRefusal(t *testing.T) {
 	}{
 		{r2LockError(), true},
 		{fmt.Errorf("delete k: %w", r2LockError()), true},
+		{minio.ErrorResponse{Code: "AccessDenied", Message: "The object is locked by the bucket policy.", StatusCode: 403}, true},
+		{minio.ErrorResponse{Code: "", Message: "The object is locked by the bucket policy.", StatusCode: 403}, true},
+		{minio.ErrorResponse{Code: "SomeUnknownCode", Message: "The object is locked by the bucket policy.", StatusCode: 403}, true},
+		{&minio.ErrorResponse{Code: "SomeUnknownCode", Message: "The object is locked by the bucket policy.", StatusCode: 403}, true},
+		{errors.Join(&minio.ErrorResponse{Message: "The object is locked by the bucket policy."}), true},
+		{(*minio.ErrorResponse)(nil), false},
+		{minio.ErrorResponse{Code: "ObjectLockedByBucketPolicy"}, true},
+		{minio.ErrorResponse{Message: "Object is protected by a bucket lock rule and cannot be modified or deleted."}, true},
+		{minio.ErrorResponse{Code: "Conflict", Message: "Bucket not empty.", StatusCode: 409}, false},
 		{minio.ErrorResponse{Code: "ObjectLocked", Message: "Object is WORM protected"}, true},
 		{minio.ErrorResponse{Code: "InvalidRequest", Message: "Object's retention period has not expired"}, true},
 		{minio.ErrorResponse{Code: "AccessDenied", Message: "Access Denied."}, false},
+		{minio.ErrorResponse{Code: "AccessDenied", Message: "User: arn:aws:iam::123456789012:user/x is not authorized to perform: s3:DeleteObject on resource: \"arn:aws:s3:::deed-retention/backups/x\" because no identity-based policy allows the s3:DeleteObject action"}, false},
+		{minio.ErrorResponse{Code: "AccessDenied", Message: "The account is locked."}, false},
 		{minio.ErrorResponse{Code: "InvalidAccessKeyId", Message: "The access key ID does not exist"}, false},
 		{errors.New("The object is locked by the bucket policy"), false},
 		{errors.New("connection reset by peer"), false},
@@ -470,6 +485,54 @@ func TestPruneDefersLockedBackupsAndContinues(t *testing.T) {
 	rs, _ := List(ctx, mem)
 	if len(rs) != 2 || !rs[1].Complete {
 		t.Fatalf("remaining backups: %+v", rs)
+	}
+}
+
+func TestPruneLogsErrorCode(t *testing.T) {
+	mem := NewMem()
+	r := newRig(t, mem)
+	mem.Now = r.env.Clock.Now
+	ctx := context.Background()
+	var ids []string
+	for i := 0; i < 3; i++ {
+		run, err := r.svc.Run(ctx, "schedule", audit.System)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, run.ID)
+		r.env.Clock.Advance(25 * time.Hour)
+	}
+	r.svc.o.Retention = Retention{Daily: 1}
+	mem.Fail = func(op, key string) error {
+		switch {
+		case op != "delete":
+			return nil
+		case strings.HasPrefix(key, backupPrefix+ids[0]+"/"):
+			return r2LockError()
+		case strings.HasPrefix(key, backupPrefix+ids[1]+"/"):
+			return minio.ErrorResponse{Code: "InvalidAccessKeyId", Message: "The access key ID does not exist", StatusCode: 403}
+		}
+		return nil
+	}
+	var buf bytes.Buffer
+	r.svc.o.Log = slog.New(slog.NewJSONHandler(&buf, nil))
+	if _, err := r.svc.Prune(ctx); err == nil {
+		t.Fatal("prune error = nil, want the credential failure")
+	}
+
+	got := map[string]string{} // backup id -> "level error.code"
+	for dec := json.NewDecoder(&buf); dec.More(); {
+		var line map[string]any
+		if err := dec.Decode(&line); err != nil {
+			t.Fatal(err)
+		}
+		if id, ok := line["backup.id"].(string); ok {
+			got[id] = fmt.Sprintf("%v %v", line["level"], line["error.code"])
+		}
+	}
+	want := map[string]string{ids[0]: "INFO ObjectLockedByBucketPolicy", ids[1]: "WARN InvalidAccessKeyId"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("logged %v, want %v", got, want)
 	}
 }
 
