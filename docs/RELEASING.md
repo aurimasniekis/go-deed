@@ -32,6 +32,12 @@ images without pushing; attestation, the draft release and image publication are
 publishing jobs were skipped.
 
 ## Release record
+- **v0.7.6** (2026-12-22, `7a15e48`, annotated tag, not GPG-signed, release PR #22): release run 51032378082 succeeded
+  in all 9 jobs, including the Trivy gates and the attestation steps (Trivy output not read). The maintainer was given
+  every asset's digest, reported checking the draft and approved publishing; which checks they ran is not recorded.
+  The release machine could not download the assets, so no checks were run there. linux/amd64 archive digest
+  `sha256:ee779bf20e02d04e1e8666fce4e6295d015d5f99ab6d41caa68d373f5de56f5b`; the attestation API lists one attestation
+  for it, but `gh attestation verify` was not run. Published 2026-12-22 10:30Z on the maintainer's decision.
 - **v0.7.5** (2026-12-21, `fde3e9b`, annotated tag, not GPG-signed): release run 50777078927 succeeded in every job,
   including the Trivy gates and the attestation steps (Trivy output not read). The maintainer checked the linux/amd64
   archive against SHA256SUMS and confirmed `deed version --json` reports v0.7.5 at `fde3e9b`; the release machine
