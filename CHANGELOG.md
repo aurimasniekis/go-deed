@@ -5,6 +5,15 @@ and the project uses [Semantic Versioning](https://semver.org/) (docs/VERSIONING
 
 ## [Unreleased]
 
+## [0.7.6] - 2026-12-22
+
+No schema migration and no re-merge: backup prune recognises R2's object-lock refusals; dev-dependency security updates.
+
+### Security
+- Development dependencies updated for security advisories: vite 8.3.7, cross-spawn 7.1.2 and parse5 8.1.1 in the web
+  UI's build tooling, and vite 6.4.6 with esbuild 0.25 in the docs site. They are development-only, with nothing of
+  theirs added to the binary or image. Two moderate minimatch advisories in lint tooling remain open.
+
 ### Fixed
 - Backup prune now defers R2 bucket-lock refusals, which 0.7.5 still reported as failures: the lock is recognised by
   the `ObjectLockedByBucketPolicy` code or by a message naming it, under any error code. A credential `Access Denied.`
@@ -304,7 +313,8 @@ First release. It has not been externally reviewed; see [SECURITY.md](SECURITY.m
 - Go SDK (`pkg/deedclient`), `deed-agent` (Docker), synthetic demo seed.
 - Deployment assets (distroless image, compose, systemd), Grafana dashboard and alert rules, Cloudflare guide.
 
-[Unreleased]: https://github.com/aurimasniekis/go-deed/compare/v0.7.5...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-deed/compare/v0.7.6...HEAD
+[0.7.6]: https://github.com/aurimasniekis/go-deed/compare/v0.7.5...v0.7.6
 [0.7.5]: https://github.com/aurimasniekis/go-deed/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/aurimasniekis/go-deed/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/aurimasniekis/go-deed/compare/v0.7.2...v0.7.3
